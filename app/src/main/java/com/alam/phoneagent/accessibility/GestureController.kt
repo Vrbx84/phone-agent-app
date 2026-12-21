@@ -21,11 +21,12 @@ object GestureController {
         if (live != null) {
             var cursor: AccessibilityNodeInfo? = live
             repeat(3) {
-                if (cursor?.isClickable == true) {
-                    val ok = runCatching { cursor.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+                val current = cursor
+                if (current != null && current.isClickable) {
+                    val ok = runCatching { current.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
                     if (ok) return true
                 }
-                cursor = cursor?.parent
+                cursor = current?.parent
             }
         }
         return tap(service, item.bounds.centerX().toFloat(), item.bounds.centerY().toFloat())

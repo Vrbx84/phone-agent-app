@@ -62,8 +62,11 @@ class PhoneAgentApp : Application() {
             vc.hasFastAudioStt = { findFastAudioProvider() != null }
             vc.fastAudioTranscribe = { wavBytes, langTag ->
                 val target = findFastAudioProvider()
-                    ?: return@also Result.failure(IllegalStateException("No audio-capable API key configured"))
-                llmClient.transcribeAudioWav(target.first, target.second, wavBytes, langTag)
+                if (target == null) {
+                    Result.failure(IllegalStateException("No audio-capable API key configured"))
+                } else {
+                    llmClient.transcribeAudioWav(target.first, target.second, wavBytes, langTag)
+                }
             }
         }
         agentLoop.onSpeakEvent = { message ->

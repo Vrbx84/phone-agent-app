@@ -27,11 +27,9 @@ Plug in **any AI model or API** (OpenAI, Google Gemini, Anthropic Claude, OpenRo
 
 ## Screenshots
 
-| Home Orb & Setup Checklist | Live Cursor & Bubble | Models (Any API) | Control Center & Privacy |
+| Home Orb & Setup Checklist | Routines & History | AI Models & APIs | Control Center |
 |---|---|---|---|
-| *Add `screenshots/home.png`* | *Add `screenshots/cursor.png`* | *Add `screenshots/models.png`* | *Add `screenshots/control.png`* |
-
-> Maintainer note: drop 4 real phone screenshots into `screenshots/` (`home.png`, `cursor.png`, `models.png`, `control.png`) before submitting to Orion Store.
+| ![Home Orb & Setup Checklist](screenshots/home.jpg) | ![Routines & History](screenshots/routines.jpg) | ![AI Models & APIs](screenshots/models.jpg) | ![Control Center](screenshots/control.jpg) |
 
 ---
 

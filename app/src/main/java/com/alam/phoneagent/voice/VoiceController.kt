@@ -63,10 +63,13 @@ class VoiceController(
     private var ttsReady: Boolean = false
     private var restartRunnable: Runnable? = null
     private var unmuteRunnable: Runnable? = null
+    private var watchdogRunnable: Runnable? = null
     private var mutedStreams: Boolean = false
     private var savedNotifMuted: Boolean = false
     private var savedSysMuted: Boolean = false
     private var emptyRetries: Int = 0
+    private var lastDestroyMs: Long = 0L
+    private var lastSelfAudioMs: Long = 0L
     private var activeForegroundPkg: String = ""
 
     private val _state = MutableStateFlow(
@@ -133,9 +136,20 @@ class VoiceController(
         if (!_state.value.liveSessionActive) return
 
         val inMediaApp = isMediaPackage(packageName)
-        if (inMediaApp || audioManager.isMusicActive) {
+        if (inMediaApp && isExternalMediaPlaying()) {
             enterMediaStandby()
+        } else if (!inMediaApp && _state.value.mediaStandby && !isExternalMediaPlaying()) {
+            // Auto-resume Live listening when user leaves YouTube / music app!
+            _state.update { it.copy(mediaStandby = false, errorText = "") }
+            emptyRetries = 0
+            scheduleRestart(750L)
         }
+    }
+
+    private fun isExternalMediaPlaying(): Boolean {
+        // Ignore our own TTS / short notification chimes so we never self-pause into Standby
+        if (System.currentTimeMillis() - lastSelfAudioMs < 1800L) return false
+        return audioManager.isMusicActive && isMediaPackage(activeForegroundPkg)
     }
 
     /**
@@ -159,6 +173,8 @@ class VoiceController(
         mainHandler.post {
             restartRunnable?.let { mainHandler.removeCallbacks(it) }
             restartRunnable = null
+            watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+            watchdogRunnable = null
             destroyRecognizer()
             restoreSystemBeepStreams()
         }
@@ -191,19 +207,19 @@ class VoiceController(
         emptyRetries = 0
 
         if (_state.value.mode == VoiceMode.LIVE) {
-            if (_state.value.liveSessionActive && !_state.value.mediaStandby) {
+            if (_state.value.liveSessionActive && _state.value.isListening && !_state.value.mediaStandby) {
+                // Only stop when actively listening; tapping during Standby/backoff immediately resumes!
                 stopAll()
             } else {
-                // If user manually taps mic during media standby, do ONE clean capture
                 _state.update { it.copy(liveSessionActive = true, mediaStandby = false, errorText = "") }
-                startRecognizer(suppressBeep = true)
+                startRecognizerWithCooldown(suppressBeep = true)
             }
         } else {
             if (_state.value.isListening) {
                 stopRecognizer()
             } else {
                 stopSpeaking()
-                startRecognizer(suppressBeep = false)
+                startRecognizerWithCooldown(suppressBeep = false)
             }
         }
     }
@@ -212,6 +228,8 @@ class VoiceController(
         mainHandler.post {
             restartRunnable?.let { mainHandler.removeCallbacks(it) }
             restartRunnable = null
+            watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+            watchdogRunnable = null
             emptyRetries = 0
             _state.update {
                 it.copy(
@@ -255,9 +273,11 @@ class VoiceController(
 
             if (_state.value.liveSessionActive && _state.value.isListening) {
                 restartRunnable?.let { mainHandler.removeCallbacks(it) }
+                watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
                 destroyRecognizer()
                 _state.update { it.copy(isListening = false, audioLevel = 0f) }
             }
+            lastSelfAudioMs = System.currentTimeMillis()
             val id = UUID.randomUUID().toString()
             tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, id)
         }
@@ -276,10 +296,45 @@ class VoiceController(
         mainHandler.post {
             restartRunnable?.let { mainHandler.removeCallbacks(it) }
             restartRunnable = null
+            watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+            watchdogRunnable = null
             destroyRecognizer()
             restoreSystemBeepStreams()
             _state.update { it.copy(isListening = false, audioLevel = 0f) }
         }
+    }
+
+    private fun startRecognizerWithCooldown(suppressBeep: Boolean) {
+        if (recognizer != null) {
+            destroyRecognizer()
+        }
+        val elapsed = System.currentTimeMillis() - lastDestroyMs
+        val waitMs = (MIN_RECREATE_COOLDOWN_MS - elapsed).coerceAtLeast(0L)
+        if (waitMs > 0L) {
+            mainHandler.postDelayed({ startRecognizer(suppressBeep) }, waitMs)
+        } else {
+            startRecognizer(suppressBeep)
+        }
+    }
+
+    private fun armWatchdog() {
+        watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            // Some OEM SpeechRecognizers hang silently after onEndOfSpeech() — recycle cleanly!
+            if (_state.value.liveSessionActive && !_state.value.mediaStandby && !_state.value.isSpeaking) {
+                destroyRecognizer()
+                restoreSystemBeepStreams()
+                _state.update { it.copy(isListening = false, audioLevel = 0f) }
+                scheduleRestart(450L)
+            }
+        }
+        watchdogRunnable = r
+        mainHandler.postDelayed(r, WATCHDOG_TIMEOUT_MS)
+    }
+
+    private fun clearWatchdog() {
+        watchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        watchdogRunnable = null
     }
 
     private fun startRecognizer(suppressBeep: Boolean) {
@@ -296,27 +351,37 @@ class VoiceController(
             }
 
             if (_state.value.isSpeaking) {
-                scheduleRestart(800L)
+                scheduleRestart(700L)
                 return@post
             }
 
-            destroyRecognizer()
-            if (suppressBeep && !audioManager.isMusicActive) {
+            // Ensure clean cooldown between destroy() and createSpeechRecognizer()
+            // so Android never returns ERROR_RECOGNIZER_BUSY or dead callbacks!
+            if (recognizer != null) {
+                destroyRecognizer()
+                scheduleRestart(MIN_RECREATE_COOLDOWN_MS)
+                return@post
+            }
+
+            if (suppressBeep && !isExternalMediaPlaying()) {
                 muteSystemBeepStreamsTemporarily()
             }
 
             val lang = _state.value.languageTag
             val sr = SpeechRecognizer.createSpeechRecognizer(context)
             recognizer = sr
+            armWatchdog()
 
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     _state.update { it.copy(isListening = true, mediaStandby = false, errorText = "", partialText = "") }
-                    scheduleUnmute(250L)
+                    scheduleUnmute(220L)
+                    armWatchdog()
                 }
 
                 override fun onBeginningOfSpeech() {
                     emptyRetries = 0
+                    armWatchdog()
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {
@@ -328,9 +393,11 @@ class VoiceController(
 
                 override fun onEndOfSpeech() {
                     _state.update { it.copy(isListening = false, audioLevel = 0f) }
+                    armWatchdog()
                 }
 
                 override fun onError(error: Int) {
+                    clearWatchdog()
                     _state.update { it.copy(isListening = false, audioLevel = 0f) }
                     scheduleUnmute(150L)
 
@@ -343,33 +410,37 @@ class VoiceController(
                     }
                     if (msg.isNotBlank()) _state.update { it.copy(errorText = msg) }
 
+                    // Always recycle failed recognizer instance cleanly with cooldown
+                    destroyRecognizer()
+
                     if (fatal) {
                         _state.update { it.copy(liveSessionActive = false, mediaStandby = false) }
                         return
                     }
 
                     if (_state.value.liveSessionActive) {
-                        // Never steal audio while media is playing or after repeated silences
-                        if (audioManager.isMusicActive || isMediaPackage(activeForegroundPkg)) {
+                        if (isExternalMediaPlaying()) {
                             enterMediaStandby()
                             return
                         }
                         emptyRetries++
-                        if (emptyRetries >= MAX_SILENT_RETRIES) {
-                            // Calm standby instead of endless "tund-tund" beeping!
-                            enterMediaStandby()
-                            return
-                        }
-                        val backoff = when (emptyRetries) {
-                            1 -> 1800L
-                            2 -> 3500L
-                            else -> 5500L
+                        val backoff = when {
+                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                                error == SpeechRecognizer.ERROR_CLIENT -> 900L
+                            error == SpeechRecognizer.ERROR_NO_MATCH ||
+                                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> when {
+                                emptyRetries <= 2 -> 650L
+                                emptyRetries <= 5 -> 1600L
+                                else -> 3200L
+                            }
+                            else -> 1200L
                         }
                         scheduleRestart(backoff)
                     }
                 }
 
                 override fun onResults(results: Bundle?) {
+                    clearWatchdog()
                     val heard = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -378,6 +449,9 @@ class VoiceController(
 
                     emptyRetries = 0
                     scheduleUnmute(150L)
+                    // Destroy recognizer cleanly BEFORE scheduling the next Live turn
+                    destroyRecognizer()
+
                     _state.update {
                         it.copy(
                             isListening = false,
@@ -392,10 +466,11 @@ class VoiceController(
                     }
 
                     if (_state.value.liveSessionActive && !_state.value.isSpeaking && !_state.value.mediaStandby) {
-                        if (audioManager.isMusicActive || isMediaPackage(activeForegroundPkg)) {
+                        if (isExternalMediaPlaying()) {
                             enterMediaStandby()
                         } else {
-                            scheduleRestart(1400L)
+                            // Reliable cooldown so second voice command ALWAYS works!
+                            scheduleRestart(650L)
                         }
                     }
                 }
@@ -483,22 +558,24 @@ class VoiceController(
             if (!_state.value.liveSessionActive || _state.value.mediaStandby || _state.value.isSpeaking || _state.value.isListening) {
                 return@Runnable
             }
-            if (audioManager.isMusicActive || isMediaPackage(activeForegroundPkg)) {
+            if (isExternalMediaPlaying()) {
                 enterMediaStandby()
                 return@Runnable
             }
             startRecognizer(suppressBeep = true)
         }
         restartRunnable = r
-        mainHandler.postDelayed(r, delayMs)
+        mainHandler.postDelayed(r, delayMs.coerceAtLeast(MIN_RECREATE_COOLDOWN_MS))
     }
 
     private fun destroyRecognizer() {
-        runCatching {
-            recognizer?.cancel()
-            recognizer?.destroy()
-        }
+        val old = recognizer ?: return
         recognizer = null
+        lastDestroyMs = System.currentTimeMillis()
+        runCatching {
+            old.cancel()
+            old.destroy()
+        }
     }
 
     companion object {
@@ -506,7 +583,8 @@ class VoiceController(
         private const val KEY_MODE = "voice_mode"
         private const val KEY_SPEAK = "speak_replies"
         private const val KEY_LANG = "voice_lang"
-        private const val MAX_SILENT_RETRIES = 3
+        private const val MIN_RECREATE_COOLDOWN_MS = 380L
+        private const val WATCHDOG_TIMEOUT_MS = 14_000L
 
         val MEDIA_PACKAGES: Set<String> = setOf(
             "com.google.android.youtube",

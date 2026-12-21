@@ -27,7 +27,7 @@ object ScreenCapture {
         service: AccessibilityService,
         nodes: List<UiNodeItem>,
         drawSetOfMark: Boolean = true,
-        maxWidthPx: Int = 640
+        maxWidthPx: Int = 540
     ): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
 
@@ -69,7 +69,7 @@ object ScreenCapture {
 
         return try {
             val out = ByteArrayOutputStream()
-            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 62, out)
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 55, out)
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         } finally {
             scaledBitmap.recycle()

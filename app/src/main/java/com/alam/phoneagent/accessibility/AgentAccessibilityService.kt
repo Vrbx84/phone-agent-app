@@ -72,11 +72,11 @@ class AgentAccessibilityService : AccessibilityService() {
      * Event-driven settle waiter: waits for the first UI event after `afterMs`,
      * then gives animations a brief quiet window so the next snapshot isn't mid-transition.
      */
-    suspend fun awaitUiSettle(afterMs: Long, maxWaitMs: Long = 950L) {
+    suspend fun awaitUiSettle(afterMs: Long, maxWaitMs: Long = 700L) {
         val changed = withTimeoutOrNull(maxWaitMs) {
             _lastUiEventMs.first { it > afterMs }
         }
-        delay(if (changed != null) 90L else 60L)
+        delay(if (changed != null) 55L else 35L)
     }
 
     companion object {

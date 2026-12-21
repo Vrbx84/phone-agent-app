@@ -86,7 +86,8 @@ data class PendingConfirmation(
     val actionDescription: String,
     val targetLabel: String,
     val packageName: String,
-    val risk: RiskLevel
+    val risk: RiskLevel,
+    val expiresAtMs: Long = 0L
 )
 
 data class PendingQuestion(
@@ -110,6 +111,7 @@ data class AgentUiState(
     val mode: AgentMode = AgentMode.DO,
     val visionMode: VisionMode = VisionMode.AUTO,
     val autoFailover: Boolean = true,
+    val keepScreenAwake: Boolean = true,
     val maxSteps: Int = 18,
     val currentStep: Int = 0,
     val statusText: String = "Ready",

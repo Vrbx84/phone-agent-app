@@ -40,8 +40,10 @@ import com.alam.phoneagent.ui.MainActivity
 import com.alam.phoneagent.voice.VoiceMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,11 +71,14 @@ class FloatingBubbleService : Service() {
     private var micBtnView: TextView? = null
     private var pauseBtnView: TextView? = null
     private var approvalCardView: View? = null
+    private var approvalCountdownJob: Job? = null
+    private var keepAwakeView: View? = null
     private var cursorView: SkydiveCursorView? = null
     private var cursorParams: WindowManager.LayoutParams? = null
     private var cursorX: Float = 540f
     private var cursorY: Float = 960f
     private var cursorMoveAnim: ValueAnimator? = null
+    private var dragStartRunnable: Runnable? = null
     private var hideCursorRunnable: Runnable? = null
     private var pointerView: HighlightPointerView? = null
     private var hidePointerRunnable: Runnable? = null
@@ -89,6 +94,8 @@ class FloatingBubbleService : Service() {
 
         if (Settings.canDrawOverlays(this)) {
             windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            cursorX = resources.displayMetrics.widthPixels * 0.5f
+            cursorY = resources.displayMetrics.heightPixels * 0.5f
             showBubble()
         }
 
@@ -133,8 +140,8 @@ class FloatingBubbleService : Service() {
 
                 updateFloatingPromptCard(agent.pendingConfirmation, agent.pendingQuestion)
 
-                // Keep screen awake whenever Live mic is active (not in media standby) or agent runs!
-                val keepOn = (voice.liveSessionActive && !voice.mediaStandby) || voice.isListening || agent.isRunning
+                // Keep screen awake reliably whenever Live mode is active (including Standby!) or agent runs
+                val keepOn = agent.keepScreenAwake && (voice.liveSessionActive || voice.isListening || agent.isRunning)
                 updateKeepScreenOn(keepOn)
 
                 // Auto-hide moving cursor once task ends
@@ -157,14 +164,42 @@ class FloatingBubbleService : Service() {
     }
 
     private fun updateKeepScreenOn(keepOn: Boolean) {
-        val bp = bubbleParams ?: return
-        val view = bubbleView ?: return
         val wm = windowManager ?: return
+        val bp = bubbleParams
+        val bv = bubbleView
         val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        val hasFlag = (bp.flags and flag) != 0
-        if (keepOn == hasFlag) return
-        bp.flags = if (keepOn) (bp.flags or flag) else (bp.flags and flag.inv())
-        runCatching { wm.updateViewLayout(view, bp) }
+        if (bp != null && bv != null) {
+            val hasFlag = (bp.flags and flag) != 0
+            if (keepOn != hasFlag) {
+                bp.flags = if (keepOn) (bp.flags or flag) else (bp.flags and flag.inv())
+                runCatching { wm.updateViewLayout(bv, bp) }
+            }
+        }
+        // Dedicated 1x1 non-touchable anchor overlay so OEMs (Samsung/Xiaomi/OnePlus)
+        // never drop FLAG_KEEP_SCREEN_ON even when the bubble is hidden during screenshots!
+        if (keepOn && keepAwakeView == null && Settings.canDrawOverlays(this)) {
+            val anchor = View(this).apply { alpha = 0.01f }
+            val ap = WindowManager.LayoutParams(
+                1,
+                1,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = 0
+                y = 0
+            }
+            if (runCatching { wm.addView(anchor, ap) }.isSuccess) {
+                keepAwakeView = anchor
+            }
+        } else if (!keepOn && keepAwakeView != null) {
+            removeViewSafe(keepAwakeView)
+            keepAwakeView = null
+        }
     }
 
     private fun startForegroundSafe(text: String) {
@@ -189,90 +224,141 @@ class FloatingBubbleService : Service() {
         if (_instance === this) _instance = null
         _isRunning.value = false
         scope.cancel()
+        approvalCountdownJob?.cancel()
         hidePointerRunnable?.let { mainHandler.removeCallbacks(it) }
         hideCursorRunnable?.let { mainHandler.removeCallbacks(it) }
+        dragStartRunnable?.let { mainHandler.removeCallbacks(it) }
         cursorMoveAnim?.cancel()
         removeViewSafe(bubbleView)
         removeViewSafe(approvalCardView)
+        removeViewSafe(keepAwakeView)
         removeViewSafe(cursorView)
         removeViewSafe(pointerView)
         bubbleView = null
         approvalCardView = null
+        keepAwakeView = null
         cursorView = null
         pointerView = null
     }
 
     /**
      * Smoothly glides the visible Skydive-style mouse cursor across the screen
-     * from its previous position to (targetX, targetY).
+     * from its previous position to (targetX, targetY) with pixel-accurate
+     * cutout/status-bar alignment matching AccessibilityNodeInfo.getBoundsInScreen().
      */
     fun moveCursor(
         targetX: Float,
         targetY: Float,
         label: String,
         isShowMode: Boolean,
-        durationMs: Long = 240L,
+        durationMs: Long = 150L,
         clickFlash: Boolean = false
     ) {
         mainHandler.post {
-            val wm = windowManager ?: return@post
-            if (!Settings.canDrawOverlays(this)) return@post
-
-            hideCursorRunnable?.let { mainHandler.removeCallbacks(it) }
-            val d = resources.displayMetrics.density
-            val boxW = (190 * d).toInt()
-            val boxH = (120 * d).toInt()
-
-            if (cursorView == null) {
-                val cv = SkydiveCursorView(this)
-                val cp = WindowManager.LayoutParams(
-                    boxW,
-                    boxH,
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.START
-                    x = (cursorX - 24f * d).toInt()
-                    y = (cursorY - 24f * d).toInt()
-                }
-                val added = runCatching { wm.addView(cv, cp) }.isSuccess
-                if (!added) return@post
-                cursorView = cv
-                cursorParams = cp
-            }
-
-            val cv = cursorView ?: return@post
-            val cp = cursorParams ?: return@post
-            cv.visibility = View.VISIBLE
-            cv.updateStyle(label, isShowMode)
-
-            val startX = cursorX
-            val startY = cursorY
-            cursorMoveAnim?.cancel()
-            cursorMoveAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = durationMs.coerceIn(80L, 600L)
-                interpolator = DecelerateInterpolator()
-                addUpdateListener { anim ->
-                    val f = anim.animatedValue as Float
-                    val nx = startX + (targetX - startX) * f
-                    val ny = startY + (targetY - startY) * f
-                    cursorX = nx
-                    cursorY = ny
-                    cp.x = (nx - 24f * d).toInt()
-                    cp.y = (ny - 24f * d).toInt()
-                    runCatching { wm.updateViewLayout(cv, cp) }
-                }
-                start()
-            }
-
-            if (clickFlash) {
-                mainHandler.postDelayed({ cv.triggerClickFlash() }, (durationMs * 0.7f).toLong())
-            }
-            hideCursorSoon(if (isShowMode) 3200L else 2200L)
+            dragStartRunnable?.let { mainHandler.removeCallbacks(it) }
+            dragStartRunnable = null
+            moveCursorInternal(targetX, targetY, label, isShowMode, durationMs, clickFlash)
         }
+    }
+
+    /**
+     * Sequential drag animation: smoothly jumps to (x1, y1), then glides to (x2, y2)
+     * without cancelling itself (fixes broken swipe/scroll cursor motion!).
+     */
+    fun dragCursor(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        label: String,
+        durationMs: Long = 260L
+    ) {
+        mainHandler.post {
+            dragStartRunnable?.let { mainHandler.removeCallbacks(it) }
+            moveCursorInternal(x1, y1, label, isShowMode = false, durationMs = 70L, clickFlash = false)
+            val step = Runnable {
+                moveCursorInternal(x2, y2, label, isShowMode = false, durationMs = durationMs, clickFlash = false)
+            }
+            dragStartRunnable = step
+            mainHandler.postDelayed(step, 80L)
+        }
+    }
+
+    private fun moveCursorInternal(
+        targetX: Float,
+        targetY: Float,
+        label: String,
+        isShowMode: Boolean,
+        durationMs: Long,
+        clickFlash: Boolean
+    ) {
+        val wm = windowManager ?: return
+        if (!Settings.canDrawOverlays(this)) return
+
+        hideCursorRunnable?.let { mainHandler.removeCallbacks(it) }
+        val d = resources.displayMetrics.density
+        val boxW = (190 * d).toInt()
+        val boxH = (120 * d).toInt()
+        val maxW = resources.displayMetrics.widthPixels.toFloat()
+        val maxH = resources.displayMetrics.heightPixels.toFloat()
+        val clampedX = targetX.coerceIn(0f, maxW)
+        val clampedY = targetY.coerceIn(0f, maxH)
+
+        if (cursorView == null) {
+            val cv = SkydiveCursorView(this)
+            val cp = WindowManager.LayoutParams(
+                boxW,
+                boxH,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                x = (cursorX - 24f * d).toInt()
+                y = (cursorY - 24f * d).toInt()
+            }
+            val added = runCatching { wm.addView(cv, cp) }.isSuccess
+            if (!added) return
+            cursorView = cv
+            cursorParams = cp
+        }
+
+        val cv = cursorView ?: return
+        val cp = cursorParams ?: return
+        cv.visibility = View.VISIBLE
+        cv.updateStyle(label, isShowMode)
+
+        val startX = cursorX
+        val startY = cursorY
+        cursorMoveAnim?.cancel()
+        cursorMoveAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs.coerceIn(60L, 500L)
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                val nx = startX + (clampedX - startX) * f
+                val ny = startY + (clampedY - startY) * f
+                cursorX = nx
+                cursorY = ny
+                cp.x = (nx - 24f * d).toInt()
+                cp.y = (ny - 24f * d).toInt()
+                runCatching { wm.updateViewLayout(cv, cp) }
+            }
+            start()
+        }
+
+        if (clickFlash) {
+            mainHandler.postDelayed({ cv.triggerClickFlash() }, (durationMs * 0.6f).toLong())
+        }
+        hideCursorSoon(if (isShowMode) 3200L else 2200L)
     }
 
     private fun hideCursorSoon(delayMs: Long) {
@@ -297,6 +383,8 @@ class FloatingBubbleService : Service() {
         val wm = windowManager ?: return
         if (!Settings.canDrawOverlays(this)) return
 
+        approvalCountdownJob?.cancel()
+        approvalCountdownJob = null
         removeViewSafe(approvalCardView)
         approvalCardView = null
 
@@ -319,12 +407,28 @@ class FloatingBubbleService : Service() {
         }
 
         if (pending != null) {
-            card.addView(TextView(this).apply {
-                text = "Approval · ${pending.risk.label}"
+            val headerTv = TextView(this).apply {
+                val secs = ((pending.expiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                text = if (pending.expiresAtMs > 0L) {
+                    "Approval · ${pending.risk.label} · Auto-deny ${secs}s"
+                } else {
+                    "Approval · ${pending.risk.label}"
+                }
                 setTextColor(Color.rgb(245, 158, 11))
                 textSize = 13f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-            })
+            }
+            card.addView(headerTv)
+            if (pending.expiresAtMs > 0L) {
+                approvalCountdownJob = scope.launch {
+                    while (true) {
+                        val secs = ((pending.expiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                        headerTv.text = "Approval · ${pending.risk.label} · Auto-deny ${secs}s"
+                        if (secs <= 0L) break
+                        delay(1000L)
+                    }
+                }
+            }
             card.addView(TextView(this).apply {
                 text = pending.actionDescription.take(120)
                 setTextColor(Color.WHITE)
@@ -400,9 +504,9 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    fun showTapHighlight(x: Float, y: Float, label: String, isShowMode: Boolean, durationMs: Long = 950L) {
+    fun showTapHighlight(x: Float, y: Float, label: String, isShowMode: Boolean, durationMs: Long = 800L) {
         // Glide the visible Skydive mouse cursor smoothly to the exact target!
-        moveCursor(x, y, label, isShowMode, durationMs = 230L, clickFlash = !isShowMode)
+        moveCursor(x, y, label, isShowMode, durationMs = 150L, clickFlash = !isShowMode)
 
         mainHandler.post {
             val wm = windowManager ?: return@post
@@ -419,10 +523,16 @@ class FloatingBubbleService : Service() {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
                 this.x = (x - size / 2f).toInt()
                 this.y = (y - size / 2f).toInt()
             }
@@ -736,8 +846,9 @@ class FloatingBubbleService : Service() {
         }
 
         fun triggerClickFlash() {
+            flashProgress = 0f
             ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 320L
+                duration = 280L
                 interpolator = OvershootInterpolator()
                 addUpdateListener { anim ->
                     flashProgress = (anim.animatedValue as Float).coerceIn(0f, 1f)

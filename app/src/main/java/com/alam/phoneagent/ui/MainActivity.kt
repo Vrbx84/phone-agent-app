@@ -57,8 +57,8 @@ private fun PhoneAgentRoot(app: PhoneAgentApp) {
     val voice by app.voiceController.state.collectAsState()
     val agent by app.agentLoop.uiState.collectAsState()
 
-    // Keep screen awake inside app whenever Live mic is listening or agent is running
-    val keepAwake = (voice.liveSessionActive && !voice.mediaStandby) || voice.isListening || agent.isRunning
+    // Keep screen awake inside app whenever Live mode is active (including Standby) or agent is running
+    val keepAwake = agent.keepScreenAwake && (voice.liveSessionActive || voice.isListening || agent.isRunning)
     LaunchedEffect(keepAwake) {
         val window = (context as? ComponentActivity)?.window ?: return@LaunchedEffect
         if (keepAwake) {

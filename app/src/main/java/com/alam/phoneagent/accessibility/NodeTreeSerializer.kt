@@ -92,7 +92,9 @@ object NodeTreeSerializer {
         sb.appendLine("APP: $packageName | SCREEN: ${screenWidth}x${screenHeight} | ELEMENTS: ${items.size}")
         for (item in items) {
             if (item.isPassword) passwordFound = true
-            if (item.clickable && item.text.isBlank() && item.contentDesc.isBlank() && item.resourceId.isBlank()) {
+            if (item.clickable && item.text.isBlank() && item.contentDesc.isBlank() &&
+                item.resourceId.isBlank() && item.bounds.width() >= 48 && item.bounds.height() >= 48
+            ) {
                 unlabeledCount++
             }
             val flags = buildList {
@@ -125,7 +127,7 @@ object NodeTreeSerializer {
             nodes = items,
             treeText = sb.toString().trimEnd(),
             signature = sha256Short(sigInput),
-            hasUnlabeledControls = unlabeledCount >= 3 || items.size <= 3,
+            hasUnlabeledControls = unlabeledCount >= 6 || items.size <= 2,
             hasPasswordField = passwordFound,
             screenWidth = screenWidth,
             screenHeight = screenHeight

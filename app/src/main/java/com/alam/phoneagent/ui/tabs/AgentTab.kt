@@ -1,9 +1,17 @@
 package com.alam.phoneagent.ui.tabs
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -100,11 +108,49 @@ fun AgentTab(
     var steerText by remember { mutableStateOf("") }
     var answerText by remember { mutableStateOf("") }
     var routineSaved by remember { mutableStateOf(false) }
+    val onboardingPrefs = remember { context.getSharedPreferences("onboarding_prefs", Context.MODE_PRIVATE) }
+    var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var micGranted by remember { mutableStateOf(app.voiceController.hasAudioPermission()) }
+    var privacyAcked by remember { mutableStateOf(onboardingPrefs.getBoolean("privacy_acked", false)) }
+    var guideHidden by remember { mutableStateOf(onboardingPrefs.getBoolean("guide_hidden", false)) }
+    var approvalSecsLeft by remember { mutableStateOf(0L) }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val listState = rememberLazyListState()
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                overlayGranted = Settings.canDrawOverlays(context)
+                micGranted = app.voiceController.hasAudioPermission()
+                guideHidden = onboardingPrefs.getBoolean("guide_hidden", false)
+                privacyAcked = onboardingPrefs.getBoolean("privacy_acked", false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(state.pendingConfirmation?.expiresAtMs) {
+        val exp = state.pendingConfirmation?.expiresAtMs ?: 0L
+        if (exp <= 0L) {
+            approvalSecsLeft = 0L
+        } else {
+            while (true) {
+                val secs = ((exp - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                approvalSecsLeft = secs
+                if (secs <= 0L) break
+                delay(1000L)
+            }
+        }
+    }
+
+    val needsSetup = !a11yOn || !overlayGranted || !hasKey || !privacyAcked
+    val showSetupGuide = needsSetup || !guideHidden
 
     val micPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        micGranted = granted
         if (granted) app.voiceController.toggleListening()
     }
 
@@ -144,8 +190,8 @@ fun AgentTab(
         voice.isSpeaking -> "Speaking…"
         state.isPaused -> "Paused — tap Resume to continue"
         state.isRunning -> state.statusText
-        voice.mediaStandby -> "Standby (tap orb/mic to talk — media won't pause)"
-        voice.liveSessionActive -> "Live mode on — speak anytime"
+        voice.mediaStandby -> "Media Standby — tap mic to talk"
+        voice.liveSessionActive -> "Live mode ON — speak anytime"
         voice.errorText.isNotBlank() -> voice.errorText
         else -> if (voice.mode == VoiceMode.LIVE) "Tap orb to start Live voice" else "Tap orb to speak"
     }
@@ -261,6 +307,80 @@ fun AgentTab(
             }
         }
 
+        // First-Run Step-by-Step Setup Checklist (hides automatically once done & acknowledged)
+        AnimatedVisibility(visible = showSetupGuide && !state.isRunning && !hasLogs) {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = AccentCyan.copy(alpha = 0.45f),
+                contentPadding = PaddingValues(11.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Quick Setup Checklist",
+                            color = AccentCyan,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (!needsSetup) {
+                            Text(
+                                "Hide",
+                                color = TextMuted,
+                                fontSize = 10.5.sp,
+                                modifier = Modifier.clickable {
+                                    guideHidden = true
+                                    onboardingPrefs.edit().putBoolean("guide_hidden", true).apply()
+                                }
+                            )
+                        }
+                    }
+                    ChecklistMiniRow("1. Accessibility Service", a11yOn, "Enable") {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                    ChecklistMiniRow("2. Overlay Bubble", overlayGranted, "Grant") {
+                        context.startActivity(
+                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                        )
+                    }
+                    ChecklistMiniRow("3. AI Model & API Key", hasKey, "Add Key", onOpenModels)
+                    ChecklistMiniRow("4. Mic (optional voice)", micGranted, "Allow") {
+                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${if (privacyAcked) "✓" else "○"} Data Notice: Screen text (and screenshots in Vision) goes only to your chosen AI API. Passwords masked.",
+                            color = TextMuted,
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!privacyAcked) {
+                            Text(
+                                "Got it",
+                                color = SafeGreen,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .clickable {
+                                        privacyAcked = true
+                                        onboardingPrefs.edit().putBoolean("privacy_acked", true).apply()
+                                    }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Active Model Pill
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
@@ -298,6 +418,14 @@ fun AgentTab(
                     onClick = onOpenModels
                 )
             }
+        }
+        if (privacyAcked) {
+            Text(
+                "Privacy: Screen data goes only to your selected AI API · Passwords masked locally.",
+                color = TextMuted.copy(alpha = 0.78f),
+                fontSize = 9.5.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
         }
 
         // Compact Mode Chips: Do | Show | Vision (Off/Auto/On) | Bubble
@@ -342,10 +470,14 @@ fun AgentTab(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "Approval Required · ${pending.risk.label}",
+                            if (pending.expiresAtMs > 0L) {
+                                "Approval Required · ${pending.risk.label} · Auto-deny ${approvalSecsLeft}s"
+                            } else {
+                                "Approval Required · ${pending.risk.label}"
+                            },
                             color = WarnAmber,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                            fontSize = 12.5.sp
                         )
                         Text(pending.actionDescription, color = TextPrimary, fontSize = 12.sp)
                         Text("${pending.packageName} · Tap or say Allow / Always / Deny", color = TextMuted, fontSize = 10.5.sp)
@@ -640,6 +772,40 @@ fun AgentTab(
                     colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
                 ) { Text("Run", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
             }
+        }
+    }
+}
+
+@Composable
+private fun ChecklistMiniRow(
+    title: String,
+    done: Boolean,
+    actionLabel: String,
+    onAction: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "${if (done) "✓" else "○"} $title",
+            color = if (done) SafeGreen else TextPrimary,
+            fontSize = 11.sp,
+            fontWeight = if (done) FontWeight.Medium else FontWeight.Normal
+        )
+        if (!done) {
+            Text(
+                actionLabel,
+                color = AccentCyan,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(AccentCyan.copy(alpha = 0.14f))
+                    .clickable { onAction() }
+                    .padding(horizontal = 9.dp, vertical = 2.dp)
+            )
         }
     }
 }

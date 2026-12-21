@@ -206,6 +206,17 @@ private fun SetupSection(app: PhoneAgentApp) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Keep Screen Awake (Live/Active)", color = TextMuted, fontSize = 12.sp)
+                        Text("Prevents screen sleep during Live mode or tasks", color = TextMuted.copy(alpha = 0.7f), fontSize = 10.sp)
+                    }
+                    Switch(checked = agentState.keepScreenAwake, onCheckedChange = { app.agentLoop.setKeepScreenAwake(it) })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text("Max Steps per Task: ${agentState.maxSteps}", color = TextMuted, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(
@@ -264,6 +275,17 @@ private fun SetupSection(app: PhoneAgentApp) {
                 modifier = Modifier.weight(1f)
             ) { Text("Inspect Screen") }
         }
+
+        OutlinedButton(
+            onClick = {
+                context.getSharedPreferences("onboarding_prefs", android.content.Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("guide_hidden", false)
+                    .apply()
+            },
+            shape = RoundedCornerShape(999.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Show Quick Setup Checklist on Home", fontSize = 12.sp) }
 
         if (treeDump.isNotBlank()) {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -348,7 +370,9 @@ private fun SafetySection(app: PhoneAgentApp) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("ConfirmPolicyGate + Password Shield", color = SafeGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Text(
-                    "Password fields are masked locally ([HIDDEN_PASSWORD]) and never sent to any AI. Payments, deletes, sends, calls & OTP actions require manual or voice approval.",
+                    "• Password fields are masked locally ([HIDDEN_PASSWORD]) and never sent to any AI.\n" +
+                        "• Unanswered Allow/Deny prompts auto-deny after 75 seconds so the agent never gets stuck.\n" +
+                        "• Screen text is treated strictly as untrusted data (<screen_data>) to block prompt injection.",
                     color = TextMuted,
                     fontSize = 11.5.sp
                 )
@@ -416,6 +440,17 @@ private fun PrivacyPermissionsSection() {
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = WarnAmber.copy(alpha = 0.55f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Clear Data Notice (Read First)", color = WarnAmber, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                Text(
+                    "When you run an AI task, visible screen layout text (and screenshots when Vision mode is Auto/On) is sent directly from your phone to the AI model/API provider you configured in Models. No developer server sees your data, and password inputs are masked on-device as [HIDDEN_PASSWORD]. Fast local commands (open app, back, scroll, alarm) send nothing online.",
+                    color = TextPrimary,
+                    fontSize = 11.5.sp
+                )
+            }
+        }
+
         GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = AccentCyan.copy(alpha = 0.45f)) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Zero-Trust Local Security", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)

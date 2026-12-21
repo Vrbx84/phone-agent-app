@@ -67,6 +67,25 @@ object GestureController {
         return dispatch(service, GestureDescription.Builder().addStroke(stroke).build())
     }
 
+    fun scrollFireAndForget(service: AccessibilityService, direction: String): Boolean {
+        val dm = service.resources.displayMetrics
+        val cx = dm.widthPixels * 0.5f
+        val h = dm.heightPixels.toFloat()
+        val w = dm.widthPixels.toFloat()
+        val (x1, y1, x2, y2, dur) = when (direction.lowercase()) {
+            "up" -> listOf(cx, h * 0.26f, cx, h * 0.78f, 260f)
+            "left" -> listOf(w * 0.18f, h * 0.5f, w * 0.82f, h * 0.5f, 230f)
+            "right" -> listOf(w * 0.82f, h * 0.5f, w * 0.18f, h * 0.5f, 230f)
+            else -> listOf(cx, h * 0.76f, cx, h * 0.24f, 260f)
+        }
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, dur.toLong())
+        return service.dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
     suspend fun scroll(service: AccessibilityService, direction: String): Boolean {
         val dm = service.resources.displayMetrics
         val cx = dm.widthPixels * 0.5f

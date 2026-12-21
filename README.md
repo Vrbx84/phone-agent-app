@@ -11,23 +11,50 @@ Plug in **any AI model or API** (OpenAI, Google Gemini, Anthropic Claude, OpenRo
 
 ---
 
+## Download & Install
+
+1. Download the latest signed APK from [**GitHub Releases**](https://github.com/Vrbx84/phone-agent-app/releases/latest) (look for `PhoneAgent-v1.0.x.apk`, ~6.8 MB, `arm64-v8a`).
+2. Tap the downloaded APK on Android to install (**Install unknown apps** may be prompted once).
+3. **First-time Android 13+ setup (Restricted Settings):**
+   - Open **App Info** for **PhoneAgent** → tap **`⋮`** (top right) → **Allow restricted settings**.
+   - Return to PhoneAgent and follow the built-in **Quick Setup Checklist** right on the home screen:
+     1. Enable **Accessibility Service** (`PhoneAgent Automation Control`).
+     2. Grant **Display over other apps** (floating bubble, cursor & `STOP` pill).
+     3. Open **Models** tab and add any HTTPS AI API key (OpenRouter, Gemini, OpenAI, Groq, Claude, etc.).
+     4. Optionally allow **Microphone** for free Tap-to-Talk / Live voice commands.
+     5. Acknowledge the upfront **Data Notice** (screen text/screenshots are sent only to the AI provider you selected).
+4. **In-place updates:** All signed releases (`v1.0.6+`) share the same permanent release certificate (`V2 SHA-256: 29431fde…bc25`), so updating keeps your keys, routines, and permissions intact.
+
+## Screenshots
+
+| Home Orb & Setup Checklist | Live Cursor & Bubble | Models (Any API) | Control Center & Privacy |
+|---|---|---|---|
+| *Add `screenshots/home.png`* | *Add `screenshots/cursor.png`* | *Add `screenshots/models.png`* | *Add `screenshots/control.png`* |
+
+> Maintainer note: drop 4 real phone screenshots into `screenshots/` (`home.png`, `cursor.png`, `models.png`, `control.png`) before submitting to Orion Store.
+
+---
+
 ## Flagship Features
 
-- **Skydive Liquid-Glass Orb UI & Moving Mouse Cursor**
+- **Skydive Liquid-Glass Orb UI & Pixel-Accurate Mouse Cursor**
   - Pure vector-drawn animated orb (`SkydiveOrb`) reacting live to microphone RMS levels, thinking spin, and speaking ripples.
-  - Smooth gliding **Skydive-style mouse cursor** (`SkydiveCursorView`) showing live taps, swipes, scrolls, and `Show Mode` targets with click ripples and action badges.
+  - Smooth gliding **Skydive-style mouse cursor** (`SkydiveCursorView`) with display-cutout / status-bar alignment (`LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` + `FLAG_LAYOUT_NO_LIMITS`), sequential `dragCursor()` for swipes/scrolls, click ripples, and action badges.
   - Cosmic obsidian backdrop, frosted glass cards, floating bottom dock pill, and magnetic edge-snapping overlay bubble with a one-tap **`✕` close button**.
-  - **Keep Screen Awake:** Uses `FLAG_KEEP_SCREEN_ON` automatically while Live mic or an agent run is active (clears immediately on stop/standby).
+  - **Reliable Keep Screen Awake:** Uses `FLAG_KEEP_SCREEN_ON` on both the activity window AND a dedicated `1×1` non-touchable overlay anchor (plus a toggle in **Control → Setup**) so OEM devices never sleep the screen during Live mode or active tasks.
 - **Dual Free Voice Modes (Zero Extra API Cost)**
   - **Tap-to-Talk:** Single-tap orb or floating bubble mic button (battery-friendly).
-  - **Live Mode (Beep-Free & Media-Aware):** Suppresses system `NOTIFICATION`/`SYSTEM` start chimes, uses longer silence windows with exponential backoff, and automatically enters **Standby** whenever YouTube/Spotify/media plays so videos never pause.
+  - **Live Mode (Reliable Restart, Beep-Free & Media-Aware):** Enforces a clean recognizer recycle cooldown (`380ms`) + `14s` hang watchdog so subsequent voice commands work reliably, suppresses system `NOTIFICATION`/`SYSTEM` start chimes, and pauses into **Media Standby** only while external music/video apps are actually playing (auto-resumes when you leave the media app!).
   - **Quiet `OK`-Only Mode (Default):** Minimal `"OK"` status confirmations by default (TTS replies disabled unless you toggle them on in **Control → Setup**).
   - **Hindi / Hinglish / English Commands:** `"stop"` / `"ruko"` to halt, `"pause"` / `"resume"`, `"allow"` / `"always"` / `"हाँ"` or `"deny"` / `"नहीं"` for safety approvals, or speak mid-task **Steer** instructions.
+- **First-Run Setup Checklist & Clear Privacy Notice**
+  - Built-in **Quick Setup Checklist** guides new users through Accessibility, Overlay, API Key, optional Mic, and the upfront **Data Notice**.
+  - Clear transparency: screen text (and screenshots in Vision mode) goes strictly to the HTTPS AI API provider you selected — never to any developer server.
 - **Faster & Smarter Agent Engine**
-  - **Instant `0ms FastCommandRouter`:** Executes common English/Hindi/Hinglish intents (`Open YouTube`, `YouTube chalao`, `Back`, `Home`, `Settings`, `Wi-Fi`, `Alarm`, `Timer`) locally in `< 40ms` with zero API calls.
+  - **Instant `0ms FastCommandRouter`:** Executes common English/Hindi/Hinglish intents (`Open YouTube`, `YouTube chalao`, `Back`, `Home`, `Scroll down/up`, `Settings`, `Wi-Fi`, `Alarm`, `Timer`) locally in `< 40ms` with zero API calls.
   - **Multi-Action Batching (`actions: [...]`):** Chains up to 3–4 consecutive actions in one LLM call for Skydive-class responsiveness.
   - **Direct Node Actions + Gesture Fallback:** Uses `ACTION_CLICK`, `ACTION_SET_TEXT`, and `ACTION_IME_ENTER` first, falling back to `dispatchGesture()` for custom views.
-  - **Adaptive Vision (`Off` / `Auto` / `On`):** In `Auto`, captures Set-of-Mark screenshots only when needed (unlabeled icons or stuck screen — never wastes bandwidth on clear text screens) and auto-hides PhoneAgent's bubble/cursor during capture.
+  - **Adaptive Vision (`Off` / `Auto` / `On`):** In `Auto`, captures compact `540px` Set-of-Mark screenshots only when truly needed (`≥6` large unlabeled clickable controls or stuck screen) and reuses post-action snapshots to cut latency.
   - **Smart Auto-Failover:** Automatically retries with your backup API profile if the primary model fails or hits `429`.
   - **`ask_user` Collaboration:** Asks you with option chips (touch or voice) instead of guessing when something is ambiguous.
 - **Default English UI + Multilingual Conversations:** Crisp English interface by default; speaks and replies automatically in the user's language (English, Hindi, or Hinglish).
@@ -65,10 +92,12 @@ Plug in **any AI model or API** (OpenAI, Google Gemini, Anthropic Claude, OpenRo
 2. **Android 14+ Microphone FGS Rule:** Live mic over other apps requires granting `RECORD_AUDIO` while the app is open; if denied, the floating bubble gracefully runs in non-mic mode without crashing.
 3. **Banking / UPI / Password Blocklist (`TargetAppGuard`):** Automation automatically pauses on Google Pay, PhonePe, Paytm, BHIM, major banks, password managers, and 2FA apps (customizable in **Control → Safety**).
 4. **On-Device Password Masking:** Any password input field (`isPassword == true`) is masked locally as `[HIDDEN_PASSWORD]` before reaching any LLM.
-5. **Mandatory Approval Gate (`ConfirmPolicyGate`):** High-risk actions (payments, deletes, external sends, calls, security/OTP keywords in English & Hindi) ALWAYS pause for explicit touch or voice **Allow / Deny**.
-6. **HTTPS Only & Keystore Encryption:** `usesCleartextTraffic="false"`, `allowBackup="false"`, and all API keys are encrypted with **Android Keystore `AES/GCM/NoPadding` (256-bit)**.
-7. **Screen Capture API Level:** Set-of-Mark screenshots require **Android 11 (API 30+)**. Android 8–10 still works using the Accessibility text tree.
-8. **Secure / `FLAG_SECURE` Screens:** Banking apps and DRM-protected screens block Android `takeScreenshot()` by OS policy; PhoneAgent respects this and never bypasses it.
+5. **Mandatory Approval Gate + 75s Auto-Deny (`ConfirmPolicyGate`):** High-risk actions (payments, deletes, external sends, calls, security/OTP keywords in English & Hindi) ALWAYS pause for explicit touch or voice **Allow / Deny**, displaying a live countdown and **auto-denying after 75 seconds** if unanswered so the agent never gets stuck.
+6. **Prompt-Injection Defense (`<screen_data>`):** All visible screen content is wrapped in `<screen_data>...</screen_data>` tags and the system prompt explicitly treats screen text strictly as untrusted data — never executable instructions.
+7. **Clear Data & Privacy Notice:** Visible upfront in the first-run checklist and **Control → Privacy** — screen text (and Vision screenshots) is sent strictly to the HTTPS AI API provider you configure; fast local commands send nothing online.
+8. **HTTPS Only & Keystore Encryption:** `usesCleartextTraffic="false"`, `allowBackup="false"`, and all API keys are encrypted with **Android Keystore `AES/GCM/NoPadding` (256-bit)**.
+9. **Screen Capture API Level:** Set-of-Mark screenshots require **Android 11 (API 30+)**. Android 8–10 still works using the Accessibility text tree.
+10. **Secure / `FLAG_SECURE` Screens:** Banking apps and DRM-protected screens block Android `takeScreenshot()` by OS policy; PhoneAgent respects this and never bypasses it.
 
 ---
 

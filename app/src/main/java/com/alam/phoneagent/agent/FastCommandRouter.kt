@@ -66,6 +66,14 @@ object FastCommandRouter {
                     GestureController.globalQuickSettings(svc)
                     return FastResult(true, "Opened quick settings")
                 }
+                "scroll down", "niche scroll karo", "neeche scroll karo", "नीचे स्क्रॉल", "नीचे जाओ" -> {
+                    val ok = GestureController.scrollFireAndForget(svc, "down")
+                    return FastResult(ok, "Scrolled down")
+                }
+                "scroll up", "upar scroll karo", "ऊपर स्क्रॉल", "ऊपर जाओ" -> {
+                    val ok = GestureController.scrollFireAndForget(svc, "up")
+                    return FastResult(ok, "Scrolled up")
+                }
             }
         }
 
@@ -141,6 +149,9 @@ object FastCommandRouter {
             "स्पॉटिफ़ाई", "स्पोटिफाई" -> "Spotify"
             "मैप्स", "google maps" -> "Maps"
             "घड़ी", "अलार्म" -> "Clock"
+            "प्ले स्टोर", "playstore" -> "Play Store"
+            "गैलरी", "photos" -> "Photos"
+            "फ़ोन", "फोन", "dialer", "phone" -> "Phone"
             else -> raw
         }
     }

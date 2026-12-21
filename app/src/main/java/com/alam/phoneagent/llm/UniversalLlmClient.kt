@@ -19,9 +19,9 @@ import java.util.concurrent.TimeUnit
 class UniversalLlmClient {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(35, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(28, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -177,7 +177,7 @@ class UniversalLlmClient {
         val body = JSONObject().apply {
             put("model", profile.modelId)
             put("temperature", profile.temperature.toDouble())
-            put("max_tokens", profile.maxTokens)
+            put("max_tokens", profile.maxTokens.coerceIn(128, 600))
             put(
                 "messages",
                 JSONArray().apply {
@@ -229,7 +229,7 @@ class UniversalLlmClient {
                 "generationConfig",
                 JSONObject()
                     .put("temperature", profile.temperature.toDouble())
-                    .put("maxOutputTokens", profile.maxTokens)
+                    .put("maxOutputTokens", profile.maxTokens.coerceIn(128, 600))
             )
         }
 
@@ -269,7 +269,7 @@ class UniversalLlmClient {
 
         val body = JSONObject().apply {
             put("model", profile.modelId)
-            put("max_tokens", profile.maxTokens)
+            put("max_tokens", profile.maxTokens.coerceIn(128, 600))
             put("temperature", profile.temperature.toDouble())
             put("system", systemPrompt)
             put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))

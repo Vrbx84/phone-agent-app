@@ -52,7 +52,7 @@ class TargetAppGuard(context: Context) {
     fun isBlocked(packageName: String?): Boolean {
         if (!_isEnabled.value || packageName.isNullOrBlank()) return false
         val pkg = packageName.lowercase()
-        if (_blockedPackages.value.contains(pkg)) return true
+        if (_blockedPackages.value.any { it.equals(pkg, ignoreCase = true) }) return true
         // Heuristic check for banking/authenticator keywords
         return BLOCKED_KEYWORDS.any { pkg.contains(it) }
     }

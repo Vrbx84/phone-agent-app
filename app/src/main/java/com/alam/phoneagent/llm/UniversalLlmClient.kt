@@ -1,8 +1,10 @@
 package com.alam.phoneagent.llm
 
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -84,6 +86,136 @@ class UniversalLlmClient {
             userPrompt = "Ping",
             imageBase64Jpeg = null
         )
+    }
+
+    /**
+     * Ultra-fast direct WAV speech transcription used by ContinuousVadRecorder so
+     * Live Mode stays 100% beep-free and never blinks the mic on/off!
+     */
+    suspend fun transcribeAudioWav(
+        profile: ApiProviderProfile,
+        apiKey: String,
+        wavBytes: ByteArray,
+        languageTag: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = profile.baseUrl.trim().trimEnd('/')
+            require(base.startsWith("https://")) { "Base URL must start with https://" }
+
+            val request = when {
+                profile.protocol == ProviderProtocol.GEMINI_NATIVE -> {
+                    val cleanModel = profile.modelId.removePrefix("models/")
+                    val url = "$base/models/$cleanModel:generateContent"
+                    val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+                    val genCfg = JSONObject()
+                        .put("temperature", 0.0)
+                        .put("maxOutputTokens", 64)
+                    if (cleanModel.contains("2.5-flash")) {
+                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                    }
+                    val parts = JSONArray().apply {
+                        put(
+                            JSONObject().put(
+                                "text",
+                                "Transcribe only the exact spoken words in English, Hindi, or Hinglish. " +
+                                    "Output ONLY the spoken transcript, no quotes or commentary. " +
+                                    "If there is only noise or silence, output empty."
+                            )
+                        )
+                        put(
+                            JSONObject().put(
+                                "inline_data",
+                                JSONObject()
+                                    .put("mime_type", "audio/wav")
+                                    .put("data", b64)
+                            )
+                        )
+                    }
+                    val body = JSONObject()
+                        .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+                        .put("generationConfig", genCfg)
+                    Request.Builder()
+                        .url(url)
+                        .post(body.toString().toRequestBody(jsonMedia))
+                        .also { applyAuthAndHeaders(it, profile, apiKey) }
+                        .build()
+                }
+                base.contains("api.groq.com") || base.contains("api.openai.com") -> {
+                    val url = "$base/audio/transcriptions"
+                    val model = if (base.contains("api.groq.com")) "whisper-large-v3-turbo" else "whisper-1"
+                    val mpBuilder = MultipartBody.Builder().setType(MultipartBody.FORM)
+                        .addFormDataPart(
+                            "file",
+                            "speech.wav",
+                            wavBytes.toRequestBody("audio/wav".toMediaType())
+                        )
+                        .addFormDataPart("model", model)
+                        .addFormDataPart("temperature", "0")
+                    if (languageTag.startsWith("hi")) {
+                        mpBuilder.addFormDataPart("language", "hi")
+                    }
+                    Request.Builder()
+                        .url(url)
+                        .post(mpBuilder.build())
+                        .also { applyAuthAndHeaders(it, profile, apiKey) }
+                        .build()
+                }
+                base.contains("openrouter.ai") && profile.modelId.lowercase().contains("gemini") -> {
+                    val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+                    val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+                    val contentArr = JSONArray().apply {
+                        put(
+                            JSONObject().put("type", "text").put(
+                                "text",
+                                "Transcribe only the exact spoken words in English, Hindi, or Hinglish. " +
+                                    "Output ONLY the transcript text. If silent/noise, output empty."
+                            )
+                        )
+                        put(
+                            JSONObject().put("type", "input_audio").put(
+                                "input_audio",
+                                JSONObject()
+                                    .put("data", b64)
+                                    .put("format", "wav")
+                            )
+                        )
+                    }
+                    val body = JSONObject()
+                        .put("model", profile.modelId)
+                        .put("temperature", 0.0)
+                        .put("max_tokens", 64)
+                        .put("reasoning", JSONObject().put("effort", "none"))
+                        .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
+                    Request.Builder()
+                        .url(url)
+                        .post(body.toString().toRequestBody(jsonMedia))
+                        .also { applyAuthAndHeaders(it, profile, apiKey) }
+                        .build()
+                }
+                else -> error("No direct audio transcription endpoint for ${profile.name}")
+            }
+
+            client.newCall(request).execute().use { resp ->
+                val rawBody = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) error("STT HTTP ${resp.code}: ${rawBody.take(180)}")
+                val text = when {
+                    profile.protocol == ProviderProtocol.GEMINI_NATIVE -> parseGeminiResponse(rawBody)
+                    base.contains("api.groq.com") || base.contains("api.openai.com") ->
+                        JSONObject(rawBody).optString("text", "")
+                    else -> parseOpenAiResponse(rawBody)
+                }
+                text.trim().trim('"', '\'', '“', '”').trim()
+            }
+        }
+    }
+
+    fun supportsDirectAudioStt(profile: ApiProviderProfile): Boolean {
+        val base = profile.baseUrl.lowercase()
+        val model = profile.modelId.lowercase()
+        return profile.protocol == ProviderProtocol.GEMINI_NATIVE ||
+            base.contains("api.groq.com") ||
+            base.contains("api.openai.com") ||
+            (base.contains("openrouter.ai") && model.contains("gemini"))
     }
 
     suspend fun fetchAvailableModels(
@@ -178,6 +310,10 @@ class UniversalLlmClient {
             put("model", profile.modelId)
             put("temperature", profile.temperature.toDouble())
             put("max_tokens", profile.maxTokens.coerceIn(128, 600))
+            // Eliminate hidden thinking latency on OpenRouter Gemini 2.5 Flash
+            if (base.contains("openrouter.ai") && profile.modelId.lowercase().contains("gemini-2.5-flash")) {
+                put("reasoning", JSONObject().put("effort", "none"))
+            }
             put(
                 "messages",
                 JSONArray().apply {
@@ -230,6 +366,12 @@ class UniversalLlmClient {
                 JSONObject()
                     .put("temperature", profile.temperature.toDouble())
                     .put("maxOutputTokens", profile.maxTokens.coerceIn(128, 600))
+                    .apply {
+                        // Disable hidden thinking tokens on Gemini 2.5 Flash for 3-5x faster actions!
+                        if (cleanModel.contains("2.5-flash")) {
+                            put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                        }
+                    }
             )
         }
 

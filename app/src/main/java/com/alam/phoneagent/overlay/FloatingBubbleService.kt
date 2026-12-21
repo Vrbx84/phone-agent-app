@@ -106,8 +106,9 @@ class FloatingBubbleService : Service() {
             }.collect { (agent, voice) ->
                 val shortStatus = when {
                     voice.isListening && voice.partialText.isNotBlank() -> voice.partialText.take(14)
-                    voice.isListening && voice.liveSessionActive -> "LIVE"
-                    voice.isListening -> "Mic"
+                    voice.isTranscribing -> "..."
+                    voice.isListening -> if (voice.liveSessionActive) "Hearing" else "Mic"
+                    voice.isVadStandby -> "LIVE"
                     voice.isSpeaking -> "TTS"
                     voice.mediaStandby -> "Standby"
                     agent.isPaused -> "Paused"
@@ -119,6 +120,8 @@ class FloatingBubbleService : Service() {
 
                 val dotColor = when {
                     voice.isListening -> Color.rgb(6, 182, 212)
+                    voice.isTranscribing -> Color.rgb(59, 130, 246)
+                    voice.isVadStandby -> Color.rgb(16, 185, 129)
                     voice.isSpeaking -> Color.rgb(168, 85, 247)
                     voice.mediaStandby -> Color.rgb(148, 163, 184)
                     agent.isPaused -> Color.rgb(245, 158, 11)
@@ -128,8 +131,8 @@ class FloatingBubbleService : Service() {
                 }
                 (dotView?.background as? GradientDrawable)?.setColor(dotColor)
 
-                val micActive = voice.isListening
-                micBtnView?.text = if (micActive) "●" else "🎙"
+                val micActive = voice.isListening || voice.isVadStandby
+                micBtnView?.text = if (voice.isListening) "●" else "🎙"
                 (micBtnView?.background as? GradientDrawable)?.setColor(
                     if (micActive) Color.argb(230, 6, 182, 212)
                     else Color.argb(190, 30, 41, 59)

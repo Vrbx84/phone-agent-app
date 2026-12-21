@@ -68,15 +68,27 @@ object GestureController {
     }
 
     fun scrollFireAndForget(service: AccessibilityService, direction: String): Boolean {
+        val dir = direction.lowercase()
+        val root = service.rootInActiveWindow
+        val scrollable = findBestScrollable(root)
+        if (scrollable != null && (dir == "down" || dir == "up")) {
+            val actionId = if (dir == "down") {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            } else {
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            }
+            val ok = runCatching { scrollable.performAction(actionId) }.getOrDefault(false)
+            if (ok) return true
+        }
         val dm = service.resources.displayMetrics
         val cx = dm.widthPixels * 0.5f
         val h = dm.heightPixels.toFloat()
         val w = dm.widthPixels.toFloat()
-        val (x1, y1, x2, y2, dur) = when (direction.lowercase()) {
-            "up" -> listOf(cx, h * 0.26f, cx, h * 0.78f, 260f)
-            "left" -> listOf(w * 0.18f, h * 0.5f, w * 0.82f, h * 0.5f, 230f)
-            "right" -> listOf(w * 0.82f, h * 0.5f, w * 0.18f, h * 0.5f, 230f)
-            else -> listOf(cx, h * 0.76f, cx, h * 0.24f, 260f)
+        val (x1, y1, x2, y2, dur) = when (dir) {
+            "up" -> listOf(cx, h * 0.28f, cx, h * 0.74f, 280f)
+            "left" -> listOf(w * 0.18f, h * 0.5f, w * 0.82f, h * 0.5f, 240f)
+            "right" -> listOf(w * 0.82f, h * 0.5f, w * 0.18f, h * 0.5f, 240f)
+            else -> listOf(cx, h * 0.72f, cx, h * 0.24f, 280f)
         }
         val path = Path().apply {
             moveTo(x1, y1)
@@ -86,17 +98,51 @@ object GestureController {
         return service.dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
+    private fun findBestScrollable(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (root == null) return null
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = 0L
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 22) return
+            if (node.isVisibleToUser && node.isScrollable) {
+                val r = android.graphics.Rect()
+                node.getBoundsInScreen(r)
+                val area = r.width().toLong() * r.height().toLong()
+                if (area > bestArea && r.height() > 160) {
+                    best = node
+                    bestArea = area
+                }
+            }
+            for (i in 0 until node.childCount) {
+                walk(node.getChild(i), depth + 1)
+            }
+        }
+        walk(root, 0)
+        return best
+    }
+
     suspend fun scroll(service: AccessibilityService, direction: String): Boolean {
+        val dir = direction.lowercase()
+        val scrollable = findBestScrollable(service.rootInActiveWindow)
+        if (scrollable != null && (dir == "down" || dir == "up")) {
+            val actionId = if (dir == "down") {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            } else {
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            }
+            val ok = runCatching { scrollable.performAction(actionId) }.getOrDefault(false)
+            if (ok) return true
+        }
         val dm = service.resources.displayMetrics
         val cx = dm.widthPixels * 0.5f
         val h = dm.heightPixels.toFloat()
         val w = dm.widthPixels.toFloat()
-        return when (direction.lowercase()) {
-            "down" -> swipe(service, cx, h * 0.76f, cx, h * 0.24f, 290L)
-            "up" -> swipe(service, cx, h * 0.26f, cx, h * 0.78f, 290L)
-            "left" -> swipe(service, w * 0.18f, h * 0.5f, w * 0.82f, h * 0.5f, 250L)
-            "right" -> swipe(service, w * 0.82f, h * 0.5f, w * 0.18f, h * 0.5f, 250L)
-            else -> swipe(service, cx, h * 0.76f, cx, h * 0.24f, 290L)
+        return when (dir) {
+            "down" -> swipe(service, cx, h * 0.72f, cx, h * 0.24f, 280L)
+            "up" -> swipe(service, cx, h * 0.28f, cx, h * 0.74f, 280L)
+            "left" -> swipe(service, w * 0.18f, h * 0.5f, w * 0.82f, h * 0.5f, 240L)
+            "right" -> swipe(service, w * 0.82f, h * 0.5f, w * 0.18f, h * 0.5f, 240L)
+            else -> swipe(service, cx, h * 0.72f, cx, h * 0.24f, 280L)
         }
     }
 

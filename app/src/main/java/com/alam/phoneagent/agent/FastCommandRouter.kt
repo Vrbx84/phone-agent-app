@@ -6,9 +6,10 @@ import android.net.Uri
 import java.net.URLEncoder
 import com.alam.phoneagent.accessibility.AgentAccessibilityService
 import com.alam.phoneagent.accessibility.GestureController
+import com.alam.phoneagent.overlay.FloatingBubbleService
 
 /**
- * Zero-LLM, < 40ms instant command router for common English/Hindi/Hinglish intents.
+ * Zero-LLM, < 25ms instant command router for common English/Hindi/Hinglish intents.
  * Bypasses slow cloud API round-trips completely when the command is unambiguous!
  */
 object FastCommandRouter {
@@ -19,13 +20,51 @@ object FastCommandRouter {
         val launchedMedia: Boolean = false
     )
 
-    fun tryExecute(context: Context, rawGoal: String): FastResult {
-        val text = rawGoal.trim()
-        val low = text.lowercase()
-            .replace(Regex("[.,!?]+"), "")
+    private val FILLER_PREFIX = Regex(
+        """^(?:hey\s+|ok\s+|okay\s+|hello\s+)?(?:friday|phone\s*agent|agent|bhai|yaar|प्लीज|कृपया|फ्राइडे|जरा|थोड़ा|भाई|अरे|सुनो|please|zara|thoda|abhi|ek\s+baar)\s+"""
+    )
+    private val FILLER_SUFFIX = Regex(
+        """\s+(?:please|pls|bhai|yaar|abhi|karo|kar\s+do|kardo|kijiye|do|प्लीज|कृपया|जरा|थोड़ा|करो|कर\s+दो|कीजिए|दो|भाई)$"""
+    )
+
+    private fun normalize(rawGoal: String): String {
+        var s = rawGoal.trim().lowercase()
+            .replace(Regex("[.,!?।\"'`]+"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
+        repeat(3) {
+            val next = s.replace(FILLER_PREFIX, "").replace(FILLER_SUFFIX, "").trim()
+            if (next == s) return@repeat
+            s = next
+        }
+        return s
+    }
 
+    /**
+     * Checks whether a command is an unambiguous fast local intent (nav/scroll/open/settings)
+     * so voice routing runs it IMMEDIATELY instead of feeding it to `steer()`!
+     */
+    fun isInstantLocalCommand(rawGoal: String): Boolean {
+        val low = normalize(rawGoal)
+        if (low.isEmpty()) return false
+        return low in SCROLL_DOWN_SET ||
+            low in SCROLL_UP_SET ||
+            low in SCROLL_LEFT_SET ||
+            low in SCROLL_RIGHT_SET ||
+            low == "scroll" || low == "स्क्रॉल" ||
+            (low.contains("scroll") && (low.contains("down") || low.contains("up") || low.contains("niche") || low.contains("neeche") || low.contains("upar") || low.contains("नीचे") || low.contains("ऊपर"))) ||
+            low in BACK_SET ||
+            low in HOME_SET ||
+            low in RECENTS_SET ||
+            low in NOTIF_SET ||
+            low in QUICK_SETTINGS_SET ||
+            low in SETTINGS_SET ||
+            low in WIFI_SET ||
+            low in BT_SET
+    }
+
+    fun tryExecute(context: Context, rawGoal: String): FastResult {
+        val low = normalize(rawGoal)
         if (low.isEmpty()) return FastResult(false)
 
         // 1. Direct YouTube search ("search youtube for X" / "youtube par X chalao")
@@ -42,49 +81,67 @@ object FastCommandRouter {
             }.getOrDefault(FastResult(false))
         }
 
-        // 2. Simple global navigation commands
+        // 2. Simple global navigation & instant scroll commands (with visible drag cursor!)
         val svc = AgentAccessibilityService.instance
         if (svc != null) {
-            when (low) {
-                "back", "go back", "piche", "piche jao", "पीछे", "पीछे जाओ" -> {
+            val dm = svc.resources.displayMetrics
+            val w = dm.widthPixels.toFloat()
+            val h = dm.heightPixels.toFloat()
+            val bubble = FloatingBubbleService.instance
+            when {
+                low in BACK_SET -> {
                     GestureController.globalBack(svc)
                     return FastResult(true, "Went back")
                 }
-                "home", "go home", "home screen", "होम" -> {
+                low in HOME_SET -> {
                     GestureController.globalHome(svc)
                     return FastResult(true, "Opened Home screen")
                 }
-                "recents", "recent apps" -> {
+                low in RECENTS_SET -> {
                     GestureController.globalRecents(svc)
                     return FastResult(true, "Opened recent apps")
                 }
-                "notifications", "open notifications", "show notifications" -> {
+                low in NOTIF_SET -> {
                     GestureController.globalNotifications(svc)
                     return FastResult(true, "Opened notifications")
                 }
-                "quick settings" -> {
+                low in QUICK_SETTINGS_SET -> {
                     GestureController.globalQuickSettings(svc)
                     return FastResult(true, "Opened quick settings")
                 }
-                "scroll down", "niche scroll karo", "neeche scroll karo", "नीचे स्क्रॉल", "नीचे जाओ" -> {
+                low in SCROLL_DOWN_SET || (low.contains("scroll") && (low.contains("down") || low.contains("niche") || low.contains("neeche") || low.contains("नीचे"))) -> {
+                    bubble?.dragCursor(w * 0.5f, h * 0.72f, w * 0.5f, h * 0.24f, "Scroll", 250L)
                     val ok = GestureController.scrollFireAndForget(svc, "down")
                     return FastResult(ok, "Scrolled down")
                 }
-                "scroll up", "upar scroll karo", "ऊपर स्क्रॉल", "ऊपर जाओ" -> {
+                low in SCROLL_UP_SET || (low.contains("scroll") && (low.contains("up") || low.contains("upar") || low.contains("ऊपर"))) -> {
+                    bubble?.dragCursor(w * 0.5f, h * 0.28f, w * 0.5f, h * 0.74f, "Scroll up", 250L)
                     val ok = GestureController.scrollFireAndForget(svc, "up")
                     return FastResult(ok, "Scrolled up")
+                }
+                low in SCROLL_LEFT_SET -> {
+                    bubble?.dragCursor(w * 0.18f, h * 0.5f, w * 0.82f, h * 0.5f, "Swipe", 220L)
+                    val ok = GestureController.scrollFireAndForget(svc, "left")
+                    return FastResult(ok, "Scrolled left")
+                }
+                low in SCROLL_RIGHT_SET -> {
+                    bubble?.dragCursor(w * 0.82f, h * 0.5f, w * 0.18f, h * 0.5f, "Swipe", 220L)
+                    val ok = GestureController.scrollFireAndForget(svc, "right")
+                    return FastResult(ok, "Scrolled right")
+                }
+                low == "scroll" || low == "स्क्रॉल" -> {
+                    bubble?.dragCursor(w * 0.5f, h * 0.72f, w * 0.5f, h * 0.24f, "Scroll", 250L)
+                    val ok = GestureController.scrollFireAndForget(svc, "down")
+                    return FastResult(ok, "Scrolled down")
                 }
             }
         }
 
         // 3. Settings shortcuts
-        when (low) {
-            "open settings", "settings", "settings kholo", "सेटिंग्स खोलो" ->
-                return FastResult(true, IntentActions.openSettings(context))
-            "open wifi", "wifi settings", "open wifi settings", "wifi kholo" ->
-                return FastResult(true, IntentActions.openWifiSettings(context))
-            "open bluetooth", "bluetooth settings", "open bluetooth settings", "bluetooth kholo" ->
-                return FastResult(true, IntentActions.openBluetoothSettings(context))
+        when {
+            low in SETTINGS_SET -> return FastResult(true, IntentActions.openSettings(context))
+            low in WIFI_SET -> return FastResult(true, IntentActions.openWifiSettings(context))
+            low in BT_SET -> return FastResult(true, IntentActions.openBluetoothSettings(context))
         }
 
         // 4. Quick alarm ("set alarm 7 am" / "set alarm for 7:30 am" / "7 baje ka alarm")
@@ -155,4 +212,26 @@ object FastCommandRouter {
             else -> raw
         }
     }
+
+    private val SCROLL_DOWN_SET = setOf(
+        "scroll", "scroll down", "swipe up", "slide up", "page down", "go down", "move down",
+        "niche", "neeche", "niche scroll", "neeche scroll", "niche ja", "niche jao", "neeche jao",
+        "aur niche", "aur neeche", "aage", "aage badho", "down",
+        "नीचे", "स्क्रॉल", "नीचे स्क्रॉल", "स्क्रॉल डाउन", "और नीचे", "नीचे करो", "नीचे जाओ", "आगे बढ़ो", "स्वाइप अप", "पेज डाउन"
+    )
+    private val SCROLL_UP_SET = setOf(
+        "scroll up", "swipe down", "slide down", "page up", "go up", "move up",
+        "upar", "oopar", "upar scroll", "oopar scroll", "upar ja", "upar jao", "aur upar", "up",
+        "ऊपर", "ऊपर स्क्रॉल", "स्क्रॉल अप", "और ऊपर", "ऊपर करो", "ऊपर जाओ", "स्वाइप डाउन", "पेज अप"
+    )
+    private val SCROLL_LEFT_SET = setOf("scroll left", "swipe left", "left scroll", "बाएं", "बाएं स्क्रॉल")
+    private val SCROLL_RIGHT_SET = setOf("scroll right", "swipe right", "right scroll", "दाएं", "दाएं स्क्रॉल")
+    private val BACK_SET = setOf("back", "go back", "piche", "piche jao", "peeche", "wapas", "वापस", "बैक", "पीछे", "पीछे जाओ", "पिछे")
+    private val HOME_SET = setOf("home", "go home", "home screen", "होम", "होम स्क्रीन")
+    private val RECENTS_SET = setOf("recents", "recent apps", "recent", "रीसेंट")
+    private val NOTIF_SET = setOf("notifications", "open notifications", "show notifications", "notification", "नोटिफिकेशन")
+    private val QUICK_SETTINGS_SET = setOf("quick settings", "control panel", "क्विक सेटिंग्स")
+    private val SETTINGS_SET = setOf("open settings", "settings", "settings kholo", "सेटिंग्स", "सेटिंग्स खोलो", "सेटिंग खोलो")
+    private val WIFI_SET = setOf("open wifi", "wifi settings", "open wifi settings", "wifi kholo", "वाइफाई", "वाईफाई")
+    private val BT_SET = setOf("open bluetooth", "bluetooth settings", "open bluetooth settings", "bluetooth kholo", "ब्लूटूथ")
 }

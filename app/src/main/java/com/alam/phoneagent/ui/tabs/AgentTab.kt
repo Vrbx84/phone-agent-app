@@ -185,12 +185,14 @@ fun AgentTab(
     val orbCaption = when {
         state.pendingConfirmation != null -> "Tap Allow, Always, or Deny"
         state.pendingQuestion != null -> state.pendingQuestion?.question.orEmpty()
+        voice.isTranscribing -> "Understanding…"
         voice.isListening && voice.partialText.isNotBlank() -> "“${voice.partialText}”"
-        voice.isListening -> if (voice.mode == VoiceMode.LIVE) "Listening live…" else "Listening…"
+        voice.isListening -> if (voice.mode == VoiceMode.LIVE) "Hearing you…" else "Listening…"
         voice.isSpeaking -> "Speaking…"
         state.isPaused -> "Paused — tap Resume to continue"
         state.isRunning -> state.statusText
         voice.mediaStandby -> "Media Standby — tap mic to talk"
+        voice.isVadStandby -> "Live Standby (silent) — just speak"
         voice.liveSessionActive -> "Live mode ON — speak anytime"
         voice.errorText.isNotBlank() -> voice.errorText
         else -> if (voice.mode == VoiceMode.LIVE) "Tap orb to start Live voice" else "Tap orb to speak"

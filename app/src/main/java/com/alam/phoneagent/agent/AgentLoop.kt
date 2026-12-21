@@ -255,9 +255,11 @@ class AgentLoop(
             return
         }
 
-        // Instant 0ms, 0-token fast-path for common commands (e.g. "YouTube chalao", "Open Settings", "Back")
+        // Instant 0ms, 0-token fast-path for common commands (e.g. "YouTube chalao", "Open Settings", "Back", "Scroll down")
         val fast = FastCommandRouter.tryExecute(appContext, cleanGoal)
         if (fast.handled) {
+            // Cancel any stale in-flight LLM step so it can NEVER execute late on the new screen!
+            cancelActive()
             if (fast.launchedMedia) onMediaLaunched?.invoke()
             log(fast.summary, LogKind.DONE, "FAST")
             routineStore.addHistory(

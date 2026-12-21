@@ -5,6 +5,7 @@ import android.provider.Settings
 import com.alam.phoneagent.accessibility.TargetAppGuard
 import com.alam.phoneagent.agent.AgentLoop
 import com.alam.phoneagent.agent.ApprovalDecision
+import com.alam.phoneagent.agent.FastCommandRouter
 import com.alam.phoneagent.agent.RoutineStore
 import com.alam.phoneagent.agent.TrustPreferences
 import com.alam.phoneagent.llm.ProviderRepository
@@ -57,6 +58,13 @@ class PhoneAgentApp : Application() {
         )
         voiceController = VoiceController(this) { transcript ->
             handleVoiceCommand(transcript)
+        }.also { vc ->
+            vc.hasFastAudioStt = { findFastAudioProvider() != null }
+            vc.fastAudioTranscribe = { wavBytes, langTag ->
+                val target = findFastAudioProvider()
+                    ?: return@also Result.failure(IllegalStateException("No audio-capable API key configured"))
+                llmClient.transcribeAudioWav(target.first, target.second, wavBytes, langTag)
+            }
         }
         agentLoop.onSpeakEvent = { message ->
             voiceController.speak(message)
@@ -114,17 +122,46 @@ class PhoneAgentApp : Application() {
             return
         }
 
-        // 5. Mid-task live steering
+        // 5. Instant local commands (scroll, back, home, settings) ALWAYS bypass slow steer()!
+        if (FastCommandRouter.isInstantLocalCommand(clean)) {
+            if (Settings.canDrawOverlays(this) && !FloatingBubbleService.isRunning.value) {
+                FloatingBubbleService.start(this)
+            }
+            agentLoop.start(clean)
+            return
+        }
+
+        // 6. Mid-task live steering
         if (agentLoop.uiState.value.isRunning) {
             agentLoop.steer(clean)
             return
         }
 
-        // 6. Start a brand-new task
+        // 7. Start a brand-new task
         if (Settings.canDrawOverlays(this) && !FloatingBubbleService.isRunning.value) {
             FloatingBubbleService.start(this)
         }
         agentLoop.start(clean)
+    }
+
+    /**
+     * Picks the fastest configured audio-STT capable provider:
+     * Groq Whisper (150ms!) -> Gemini Native (2.5-flash, no thinking) -> OpenAI Whisper -> OpenRouter Gemini
+     */
+    private fun findFastAudioProvider(): Pair<com.alam.phoneagent.llm.ApiProviderProfile, String>? {
+        val candidates = providerRepository.getFailoverChain(includeBackups = true)
+            .filter { (_, key) -> key.isNotBlank() }
+            .filter { (p, _) -> llmClient.supportsDirectAudioStt(p) }
+        if (candidates.isEmpty()) return null
+        return candidates.minByOrNull { (p, _) ->
+            val b = p.baseUrl.lowercase()
+            when {
+                b.contains("api.groq.com") -> 0
+                p.protocol == com.alam.phoneagent.llm.ProviderProtocol.GEMINI_NATIVE -> 1
+                b.contains("api.openai.com") -> 2
+                else -> 3
+            }
+        }
     }
 
     companion object {

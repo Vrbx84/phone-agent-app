@@ -3,7 +3,7 @@ package com.alam.phoneagent.agent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.net.URLEncoder
+import java.net.URLEncoder
 import com.alam.phoneagent.accessibility.AgentAccessibilityService
 import com.alam.phoneagent.accessibility.GestureController
 

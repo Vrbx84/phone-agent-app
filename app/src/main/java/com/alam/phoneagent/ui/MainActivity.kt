@@ -1,9 +1,12 @@
 package com.alam.phoneagent.ui
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +53,20 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PhoneAgentRoot(app: PhoneAgentApp) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val voice by app.voiceController.state.collectAsState()
+    val agent by app.agentLoop.uiState.collectAsState()
+
+    // Keep screen awake inside app whenever Live mic is listening or agent is running
+    val keepAwake = (voice.liveSessionActive && !voice.mediaStandby) || voice.isListening || agent.isRunning
+    LaunchedEffect(keepAwake) {
+        val window = (context as? ComponentActivity)?.window ?: return@LaunchedEffect
+        if (keepAwake) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     Box(
         modifier = Modifier

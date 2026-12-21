@@ -14,6 +14,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -26,6 +27,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -61,11 +63,18 @@ class FloatingBubbleService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var bubbleView: View? = null
+    private var bubbleParams: WindowManager.LayoutParams? = null
     private var dotView: View? = null
     private var statusTextView: TextView? = null
     private var micBtnView: TextView? = null
     private var pauseBtnView: TextView? = null
     private var approvalCardView: View? = null
+    private var cursorView: SkydiveCursorView? = null
+    private var cursorParams: WindowManager.LayoutParams? = null
+    private var cursorX: Float = 540f
+    private var cursorY: Float = 960f
+    private var cursorMoveAnim: ValueAnimator? = null
+    private var hideCursorRunnable: Runnable? = null
     private var pointerView: HighlightPointerView? = null
     private var hidePointerRunnable: Runnable? = null
 
@@ -124,6 +133,15 @@ class FloatingBubbleService : Service() {
 
                 updateFloatingPromptCard(agent.pendingConfirmation, agent.pendingQuestion)
 
+                // Keep screen awake whenever Live mic is active (not in media standby) or agent runs!
+                val keepOn = (voice.liveSessionActive && !voice.mediaStandby) || voice.isListening || agent.isRunning
+                updateKeepScreenOn(keepOn)
+
+                // Auto-hide moving cursor once task ends
+                if (!agent.isRunning && agent.mode.shortLabel != "SHOW") {
+                    hideCursorSoon(900L)
+                }
+
                 val nm = getSystemService(NotificationManager::class.java)
                 nm.notify(NOTIF_ID, buildNotification(agent.statusText.ifBlank { shortStatus }))
             }
@@ -132,8 +150,21 @@ class FloatingBubbleService : Service() {
 
     fun setTemporarilyHidden(hidden: Boolean) {
         mainHandler.post {
-            bubbleView?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+            val vis = if (hidden) View.INVISIBLE else View.VISIBLE
+            bubbleView?.visibility = vis
+            cursorView?.visibility = vis
         }
+    }
+
+    private fun updateKeepScreenOn(keepOn: Boolean) {
+        val bp = bubbleParams ?: return
+        val view = bubbleView ?: return
+        val wm = windowManager ?: return
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val hasFlag = (bp.flags and flag) != 0
+        if (keepOn == hasFlag) return
+        bp.flags = if (keepOn) (bp.flags or flag) else (bp.flags and flag.inv())
+        runCatching { wm.updateViewLayout(view, bp) }
     }
 
     private fun startForegroundSafe(text: String) {
@@ -159,12 +190,100 @@ class FloatingBubbleService : Service() {
         _isRunning.value = false
         scope.cancel()
         hidePointerRunnable?.let { mainHandler.removeCallbacks(it) }
+        hideCursorRunnable?.let { mainHandler.removeCallbacks(it) }
+        cursorMoveAnim?.cancel()
         removeViewSafe(bubbleView)
         removeViewSafe(approvalCardView)
+        removeViewSafe(cursorView)
         removeViewSafe(pointerView)
         bubbleView = null
         approvalCardView = null
+        cursorView = null
         pointerView = null
+    }
+
+    /**
+     * Smoothly glides the visible Skydive-style mouse cursor across the screen
+     * from its previous position to (targetX, targetY).
+     */
+    fun moveCursor(
+        targetX: Float,
+        targetY: Float,
+        label: String,
+        isShowMode: Boolean,
+        durationMs: Long = 240L,
+        clickFlash: Boolean = false
+    ) {
+        mainHandler.post {
+            val wm = windowManager ?: return@post
+            if (!Settings.canDrawOverlays(this)) return@post
+
+            hideCursorRunnable?.let { mainHandler.removeCallbacks(it) }
+            val d = resources.displayMetrics.density
+            val boxW = (190 * d).toInt()
+            val boxH = (120 * d).toInt()
+
+            if (cursorView == null) {
+                val cv = SkydiveCursorView(this)
+                val cp = WindowManager.LayoutParams(
+                    boxW,
+                    boxH,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = (cursorX - 24f * d).toInt()
+                    y = (cursorY - 24f * d).toInt()
+                }
+                val added = runCatching { wm.addView(cv, cp) }.isSuccess
+                if (!added) return@post
+                cursorView = cv
+                cursorParams = cp
+            }
+
+            val cv = cursorView ?: return@post
+            val cp = cursorParams ?: return@post
+            cv.visibility = View.VISIBLE
+            cv.updateStyle(label, isShowMode)
+
+            val startX = cursorX
+            val startY = cursorY
+            cursorMoveAnim?.cancel()
+            cursorMoveAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = durationMs.coerceIn(80L, 600L)
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { anim ->
+                    val f = anim.animatedValue as Float
+                    val nx = startX + (targetX - startX) * f
+                    val ny = startY + (targetY - startY) * f
+                    cursorX = nx
+                    cursorY = ny
+                    cp.x = (nx - 24f * d).toInt()
+                    cp.y = (ny - 24f * d).toInt()
+                    runCatching { wm.updateViewLayout(cv, cp) }
+                }
+                start()
+            }
+
+            if (clickFlash) {
+                mainHandler.postDelayed({ cv.triggerClickFlash() }, (durationMs * 0.7f).toLong())
+            }
+            hideCursorSoon(if (isShowMode) 3200L else 2200L)
+        }
+    }
+
+    private fun hideCursorSoon(delayMs: Long) {
+        hideCursorRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            removeViewSafe(cursorView)
+            cursorView = null
+            cursorParams = null
+        }
+        hideCursorRunnable = r
+        mainHandler.postDelayed(r, delayMs)
     }
 
     /**
@@ -282,6 +401,9 @@ class FloatingBubbleService : Service() {
     }
 
     fun showTapHighlight(x: Float, y: Float, label: String, isShowMode: Boolean, durationMs: Long = 950L) {
+        // Glide the visible Skydive mouse cursor smoothly to the exact target!
+        moveCursor(x, y, label, isShowMode, durationMs = 230L, clickFlash = !isShowMode)
+
         mainHandler.post {
             val wm = windowManager ?: return@post
             if (!Settings.canDrawOverlays(this)) return@post
@@ -521,6 +643,7 @@ class FloatingBubbleService : Service() {
         runCatching {
             wm.addView(container, params)
             bubbleView = container
+            bubbleParams = params
         }
     }
 
@@ -561,6 +684,119 @@ class FloatingBubbleService : Service() {
             .setContentIntent(openPending)
             .setOngoing(true)
             .build()
+    }
+
+    private class SkydiveCursorView(context: Context) : View(context) {
+        private var label: String = ""
+        private var accentColor: Int = Color.rgb(6, 182, 212)
+        private var flashProgress: Float = 1f
+        private val d = resources.displayMetrics.density
+
+        private val arrowFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = accentColor
+        }
+        private val arrowStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f * d
+            strokeJoin = Paint.Join.ROUND
+            color = Color.WHITE
+        }
+        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(95, 0, 0, 0)
+        }
+        private val flashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f * d
+            color = accentColor
+        }
+        private val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(232, 7, 11, 22)
+        }
+        private val badgeBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * d
+            color = accentColor
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 11f * d
+            isFakeBoldText = true
+        }
+
+        fun updateStyle(newLabel: String, isShowMode: Boolean) {
+            label = newLabel.take(16)
+            accentColor = if (isShowMode) Color.rgb(16, 185, 129) else Color.rgb(6, 182, 212)
+            arrowFill.color = accentColor
+            flashPaint.color = accentColor
+            badgeBorder.color = accentColor
+            invalidate()
+        }
+
+        fun triggerClickFlash() {
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 320L
+                interpolator = OvershootInterpolator()
+                addUpdateListener { anim ->
+                    flashProgress = (anim.animatedValue as Float).coerceIn(0f, 1f)
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val tipX = 24f * d
+            val tipY = 24f * d
+
+            // Click ripple flash right at cursor tip
+            if (flashProgress < 1f) {
+                val r = (6f + 18f * flashProgress) * d
+                flashPaint.alpha = ((1f - flashProgress) * 230f).toInt().coerceIn(0, 230)
+                canvas.drawCircle(tipX, tipY, r, flashPaint)
+            }
+
+            // Crisp Skydive-style pointer triangle with subtle shadow
+            val shadow = Path().apply {
+                moveTo(tipX + 2f * d, tipY + 3f * d)
+                lineTo(tipX + 2f * d, tipY + 28f * d)
+                lineTo(tipX + 9f * d, tipY + 22f * d)
+                lineTo(tipX + 14f * d, tipY + 32f * d)
+                lineTo(tipX + 19f * d, tipY + 30f * d)
+                lineTo(tipX + 14f * d, tipY + 20f * d)
+                lineTo(tipX + 22f * d, tipY + 20f * d)
+                close()
+            }
+            canvas.drawPath(shadow, shadowPaint)
+
+            val arrow = Path().apply {
+                moveTo(tipX, tipY)
+                lineTo(tipX, tipY + 25f * d)
+                lineTo(tipX + 7f * d, tipY + 19f * d)
+                lineTo(tipX + 12f * d, tipY + 29f * d)
+                lineTo(tipX + 17f * d, tipY + 27f * d)
+                lineTo(tipX + 12f * d, tipY + 17f * d)
+                lineTo(tipX + 20f * d, tipY + 17f * d)
+                close()
+            }
+            canvas.drawPath(arrow, arrowFill)
+            canvas.drawPath(arrow, arrowStroke)
+
+            // Compact live action badge next to cursor
+            if (label.isNotBlank()) {
+                val tw = textPaint.measureText(label)
+                val bx = tipX + 22f * d
+                val by = tipY + 24f * d
+                val bw = tw + 16f * d
+                val bh = 22f * d
+                canvas.drawRoundRect(bx, by, bx + bw, by + bh, 999f, 999f, badgeBg)
+                canvas.drawRoundRect(bx, by, bx + bw, by + bh, 999f, 999f, badgeBorder)
+                canvas.drawText(label, bx + 8f * d, by + 15f * d, textPaint)
+            }
+        }
     }
 
     private class HighlightPointerView(

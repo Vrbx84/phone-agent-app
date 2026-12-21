@@ -70,13 +70,11 @@ class PhoneAgentApp : Application() {
         val clean = rawTranscript.trim()
         if (clean.isEmpty()) return
         val low = clean.lowercase()
-        val isHindi = clean.any { it in '\u0900'..'\u097F' }
 
         // 1. Instant Stop commands
         if (STOP_WORDS.any { low == it || low.startsWith("$it ") }) {
-            if (agentLoop.uiState.value.isRunning) agentLoop.stop("Stopped by voice command")
+            if (agentLoop.uiState.value.isRunning) agentLoop.stop("OK")
             if (voiceController.state.value.liveSessionActive) voiceController.stopAll()
-            voiceController.speak(if (isHindi) "रुक गया।" else "Stopped.")
             return
         }
 
@@ -84,12 +82,10 @@ class PhoneAgentApp : Application() {
         if (agentLoop.uiState.value.isRunning) {
             if (PAUSE_WORDS.any { low == it } && !agentLoop.uiState.value.isPaused) {
                 agentLoop.togglePause()
-                voiceController.speak(if (isHindi) "पॉज़ कर दिया।" else "Paused.")
                 return
             }
             if (RESUME_WORDS.any { low == it } && agentLoop.uiState.value.isPaused) {
                 agentLoop.togglePause()
-                voiceController.speak(if (isHindi) "फिर शुरू कर दिया।" else "Resumed.")
                 return
             }
         }
@@ -99,17 +95,14 @@ class PhoneAgentApp : Application() {
             when {
                 ALWAYS_WORDS.any { low.contains(it) } -> {
                     agentLoop.decidePending(ApprovalDecision.ALLOW_ALWAYS_APP)
-                    voiceController.speak(if (isHindi) "इस ऐप के लिए हमेशा अनुमति दी।" else "Always allowed for this app.")
                     return
                 }
                 ALLOW_WORDS.any { low == it || low.contains(it) } -> {
                     agentLoop.decidePending(ApprovalDecision.ALLOW_ONCE)
-                    voiceController.speak(if (isHindi) "अनुमति दे दी।" else "Allowed.")
                     return
                 }
                 DENY_WORDS.any { low == it || low.contains(it) } -> {
                     agentLoop.decidePending(ApprovalDecision.DENY)
-                    voiceController.speak(if (isHindi) "रद्द कर दिया।" else "Denied.")
                     return
                 }
             }
@@ -118,14 +111,12 @@ class PhoneAgentApp : Application() {
         // 4. Hands-free answer to agent's `ask_user` question
         if (agentLoop.uiState.value.pendingQuestion != null) {
             agentLoop.answerQuestion(clean)
-            voiceController.speak(if (isHindi) "ठीक है।" else "Got it.")
             return
         }
 
         // 5. Mid-task live steering
         if (agentLoop.uiState.value.isRunning) {
             agentLoop.steer(clean)
-            voiceController.speak(if (isHindi) "समझ गया।" else "Updated.")
             return
         }
 

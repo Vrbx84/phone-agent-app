@@ -32,7 +32,7 @@ data class VoiceUiState(
     val isSpeaking: Boolean = false,
     val liveSessionActive: Boolean = false,
     val mediaStandby: Boolean = false,
-    val speakReplies: Boolean = true,
+    val speakReplies: Boolean = false,
     val languageTag: String = "en-IN",
     val partialText: String = "",
     val lastHeard: String = "",
@@ -74,7 +74,7 @@ class VoiceController(
             mode = runCatching {
                 VoiceMode.valueOf(prefs.getString(KEY_MODE, VoiceMode.TAP.name) ?: VoiceMode.TAP.name)
             }.getOrDefault(VoiceMode.TAP),
-            speakReplies = prefs.getBoolean(KEY_SPEAK, true),
+            speakReplies = prefs.getBoolean(KEY_SPEAK, false),
             languageTag = prefs.getString(KEY_LANG, "en-IN") ?: "en-IN"
         )
     )

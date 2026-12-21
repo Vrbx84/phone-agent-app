@@ -126,41 +126,12 @@ class AgentLoop(
             goal = st.lastGoal,
             steps = st.lastRecordedSteps
         )
-        log("Saved routine: \"${saved.title}\" (${saved.steps.size} steps)", LogKind.ROUTINE, "SAVED")
-        onSpeakEvent?.invoke("Routine saved.")
+        log("Saved routine: \"${saved.title}\" (${saved.steps.size} steps)", LogKind.ROUTINE, "OK")
+        onSpeakEvent?.invoke("OK")
         return true
     }
 
     fun replayRoutine(routine: SavedRoutine) {
-        // Instant 0ms, 0-token fast-path for common commands (e.g. "YouTube chalao", "Open Settings", "Back")
-        val fast = FastCommandRouter.tryExecute(appContext, cleanGoal)
-        if (fast.handled) {
-            if (fast.launchedMedia) onMediaLaunched?.invoke()
-            log(fast.summary, LogKind.DONE, "FAST")
-            routineStore.addHistory(
-                TaskHistoryEntry(
-                    goal = cleanGoal,
-                    status = fast.summary,
-                    success = true,
-                    mode = "FAST",
-                    modelUsed = "Instant Router",
-                    stepsCount = 1,
-                    durationMs = 20L
-                )
-            )
-            _uiState.update {
-                it.copy(
-                    isRunning = false,
-                    statusText = fast.summary,
-                    lastGoal = cleanGoal,
-                    lastRunSucceeded = true,
-                    logs = listOf(LogEntry(timeFmt.format(Date()), fast.summary, LogKind.DONE, "FAST"))
-                )
-            }
-            if (!fast.launchedMedia) onSpeakEvent?.invoke(fast.summary)
-            return
-        }
-
         val service = AgentAccessibilityService.instance
         if (service == null) {
             log("Accessibility Service is OFF. Enable it in Control → Setup.", LogKind.ERROR)
@@ -257,8 +228,8 @@ class AgentLoop(
                 }
 
                 routineStore.recordRoutineRun(routine.id)
-                onSpeakEvent?.invoke("Routine completed.")
-                finishRun(routine.goal, "Routine completed", true, "REPLAY", "Zero-Token", routine.steps.size, startMs, routine.steps)
+                onSpeakEvent?.invoke("OK")
+                finishRun(routine.goal, "OK", true, "REPLAY", "Zero-Token", routine.steps.size, startMs, routine.steps)
             } catch (_: CancellationException) {
                 // Clean cancel
             } catch (e: Exception) {
@@ -294,13 +265,13 @@ class AgentLoop(
             _uiState.update {
                 it.copy(
                     isRunning = false,
-                    statusText = fast.summary,
+                    statusText = "OK",
                     lastGoal = cleanGoal,
                     lastRunSucceeded = true,
-                    logs = listOf(LogEntry(timeFmt.format(Date()), fast.summary, LogKind.DONE, "FAST"))
+                    logs = listOf(LogEntry(timeFmt.format(Date()), "OK · ${fast.summary}", LogKind.DONE, "OK"))
                 )
             }
-            if (!fast.launchedMedia) onSpeakEvent?.invoke(fast.summary)
+            if (!fast.launchedMedia) onSpeakEvent?.invoke("OK")
             return
         }
 
@@ -474,10 +445,10 @@ class AgentLoop(
                         }
 
                         if (action.action == "done") {
-                            val summary = action.text.ifBlank { action.thought.ifBlank { "Task completed." } }
-                            log(summary, LogKind.DONE, "DONE")
-                            onSpeakEvent?.invoke(summary)
-                            finishRun(cleanGoal, summary, true, mode.shortLabel, usedModel, step, startMs, recorded)
+                            val summary = action.text.ifBlank { "OK" }
+                            log("OK", LogKind.DONE, "OK")
+                            onSpeakEvent?.invoke("OK")
+                            finishRun(cleanGoal, "OK", true, mode.shortLabel, usedModel, step, startMs, recorded)
                             return@launch
                         }
 
@@ -781,6 +752,8 @@ class AgentLoop(
                 val y1 = action.y ?: (snap.screenHeight * 0.75f)
                 val x2 = action.x2 ?: (snap.screenWidth * 0.5f)
                 val y2 = action.y2 ?: (snap.screenHeight * 0.25f)
+                bubble?.moveCursor(x1, y1, "Drag", isShowMode = false)
+                bubble?.moveCursor(x2, y2, "Drag", isShowMode = false, durationMs = 290L)
                 if (GestureController.swipe(service, x1, y1, x2, y2)) "Swiped" else "Swipe failed"
             }
             "type" -> {
@@ -793,7 +766,29 @@ class AgentLoop(
                 }
             }
             "press_enter" -> if (GestureController.pressEnterOnFocused(service)) "Pressed Enter" else "Enter unavailable"
-            "scroll" -> if (GestureController.scroll(service, action.direction)) "Scrolled ${action.direction}" else "Scroll failed"
+            "scroll" -> {
+                val w = snap.screenWidth.toFloat()
+                val h = snap.screenHeight.toFloat()
+                when (action.direction.lowercase()) {
+                    "up" -> {
+                        bubble?.moveCursor(w * 0.5f, h * 0.28f, "Scroll up", false, 140L)
+                        bubble?.moveCursor(w * 0.5f, h * 0.76f, "Scroll up", false, 290L)
+                    }
+                    "left" -> {
+                        bubble?.moveCursor(w * 0.2f, h * 0.5f, "Swipe", false, 140L)
+                        bubble?.moveCursor(w * 0.8f, h * 0.5f, "Swipe", false, 250L)
+                    }
+                    "right" -> {
+                        bubble?.moveCursor(w * 0.8f, h * 0.5f, "Swipe", false, 140L)
+                        bubble?.moveCursor(w * 0.2f, h * 0.5f, "Swipe", false, 250L)
+                    }
+                    else -> {
+                        bubble?.moveCursor(w * 0.5f, h * 0.76f, "Scroll", false, 140L)
+                        bubble?.moveCursor(w * 0.5f, h * 0.24f, "Scroll", false, 290L)
+                    }
+                }
+                if (GestureController.scroll(service, action.direction)) "Scrolled ${action.direction}" else "Scroll failed"
+            }
             "back" -> if (GestureController.globalBack(service)) "Pressed Back" else "Back failed"
             "home" -> if (GestureController.globalHome(service)) "Pressed Home" else "Home failed"
             "recents" -> if (GestureController.globalRecents(service)) "Opened Recents" else "Recents failed"

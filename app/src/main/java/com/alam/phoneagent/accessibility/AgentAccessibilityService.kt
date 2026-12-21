@@ -28,11 +28,14 @@ class AgentAccessibilityService : AccessibilityService() {
         if (event == null) return
         val pkg = event.packageName?.toString().orEmpty()
 
+        val app = applicationContext as? PhoneAgentApp
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg.isNotBlank()) {
             _activePackage.value = pkg
-            val app = applicationContext as? PhoneAgentApp
-            if (app != null && app.targetAppGuard.isBlocked(pkg)) {
-                app.agentLoop.pauseForBlockedApp(pkg)
+            if (app != null) {
+                app.voiceController.onForegroundAppChanged(pkg)
+                if (app.targetAppGuard.isBlocked(pkg)) {
+                    app.agentLoop.pauseForBlockedApp(pkg)
+                }
             }
         }
 
@@ -41,7 +44,7 @@ class AgentAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) {
             val now = System.currentTimeMillis()
-            if (now - _lastUiEventMs.value > 50L) {
+            if (now - _lastUiEventMs.value > 35L) {
                 _lastUiEventMs.value = now
             }
         }
@@ -69,15 +72,11 @@ class AgentAccessibilityService : AccessibilityService() {
      * Event-driven settle waiter: waits for the first UI event after `afterMs`,
      * then gives animations a brief quiet window so the next snapshot isn't mid-transition.
      */
-    suspend fun awaitUiSettle(afterMs: Long, maxWaitMs: Long = 1600L) {
+    suspend fun awaitUiSettle(afterMs: Long, maxWaitMs: Long = 950L) {
         val changed = withTimeoutOrNull(maxWaitMs) {
             _lastUiEventMs.first { it > afterMs }
         }
-        if (changed != null) {
-            delay(180L)
-        } else {
-            delay(120L)
-        }
+        delay(if (changed != null) 90L else 60L)
     }
 
     companion object {

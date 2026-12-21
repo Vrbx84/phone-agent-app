@@ -61,6 +61,9 @@ class PhoneAgentApp : Application() {
         agentLoop.onSpeakEvent = { message ->
             voiceController.speak(message)
         }
+        agentLoop.onMediaLaunched = {
+            voiceController.pauseForMediaLaunch()
+        }
     }
 
     fun handleVoiceCommand(rawTranscript: String) {

@@ -89,10 +89,11 @@ class FloatingBubbleService : Service() {
                 agent to voice
             }.collect { (agent, voice) ->
                 val shortStatus = when {
-                    voice.isListening && voice.partialText.isNotBlank() -> voice.partialText.take(16)
+                    voice.isListening && voice.partialText.isNotBlank() -> voice.partialText.take(14)
                     voice.isListening && voice.liveSessionActive -> "LIVE"
-                    voice.isListening -> "Listening"
-                    voice.isSpeaking -> "Speaking"
+                    voice.isListening -> "Mic"
+                    voice.isSpeaking -> "TTS"
+                    voice.mediaStandby -> "Standby"
                     agent.isPaused -> "Paused"
                     agent.isRunning -> "${agent.currentStep}/${agent.maxSteps}"
                     agent.pausedReason.isNotBlank() -> "Guard"
@@ -103,6 +104,7 @@ class FloatingBubbleService : Service() {
                 val dotColor = when {
                     voice.isListening -> Color.rgb(6, 182, 212)
                     voice.isSpeaking -> Color.rgb(168, 85, 247)
+                    voice.mediaStandby -> Color.rgb(148, 163, 184)
                     agent.isPaused -> Color.rgb(245, 158, 11)
                     agent.isRunning -> Color.rgb(59, 130, 246)
                     agent.pausedReason.isNotBlank() -> Color.rgb(245, 158, 11)
@@ -110,7 +112,7 @@ class FloatingBubbleService : Service() {
                 }
                 (dotView?.background as? GradientDrawable)?.setColor(dotColor)
 
-                val micActive = voice.isListening || voice.liveSessionActive
+                val micActive = voice.isListening
                 micBtnView?.text = if (micActive) "●" else "🎙"
                 (micBtnView?.background as? GradientDrawable)?.setColor(
                     if (micActive) Color.argb(230, 6, 182, 212)
@@ -409,6 +411,10 @@ class FloatingBubbleService : Service() {
                 (9 * density).toInt(),
                 (5 * density).toInt()
             )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = (5 * density).toInt() }
             background = GradientDrawable().apply {
                 setColor(Color.rgb(239, 68, 68))
                 cornerRadius = 999f
@@ -419,11 +425,30 @@ class FloatingBubbleService : Service() {
             }
         }
 
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.rgb(226, 232, 240))
+            textSize = 12f
+            gravity = Gravity.CENTER
+            val size = (26 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(size, size)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(200, 51, 65, 85))
+            }
+            setOnClickListener {
+                app.voiceController.stopAll()
+                app.agentLoop.stop("Closed bubble")
+                stopSelf()
+            }
+        }
+
         container.addView(dot)
         container.addView(statusTv)
         container.addView(pauseBtn)
         container.addView(micBtn)
         container.addView(stopBtn)
+        container.addView(closeBtn)
 
         val screenW = resources.displayMetrics.widthPixels
         val margin = (10 * density).toInt()

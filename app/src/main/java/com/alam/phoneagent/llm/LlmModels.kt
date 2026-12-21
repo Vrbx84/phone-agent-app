@@ -18,8 +18,8 @@ data class ApiProviderProfile(
     val authHeaderName: String = "Authorization",
     val authPrefix: String = "Bearer ",
     val customHeadersJson: String = "",
-    val maxTokens: Int = 1024,
-    val temperature: Float = 0.2f,
+    val maxTokens: Int = 512,
+    val temperature: Float = 0.15f,
     val lastLatencyMs: Long = 0L,
     val totalCalls: Int = 0,
     val lastError: String = ""

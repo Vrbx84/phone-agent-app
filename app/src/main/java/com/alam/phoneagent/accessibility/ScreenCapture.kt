@@ -27,13 +27,13 @@ object ScreenCapture {
         service: AccessibilityService,
         nodes: List<UiNodeItem>,
         drawSetOfMark: Boolean = true,
-        maxWidthPx: Int = 720
+        maxWidthPx: Int = 640
     ): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
 
         val bubble = FloatingBubbleService.instance
         bubble?.setTemporarilyHidden(true)
-        if (bubble != null) delay(55L)
+        if (bubble != null) delay(25L)
 
         val rawBitmap = try {
             takeScreenshotCompat(service)
@@ -69,7 +69,7 @@ object ScreenCapture {
 
         return try {
             val out = ByteArrayOutputStream()
-            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 62, out)
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         } finally {
             scaledBitmap.recycle()

@@ -144,6 +144,7 @@ fun AgentTab(
         voice.isSpeaking -> "Speaking…"
         state.isPaused -> "Paused — tap Resume to continue"
         state.isRunning -> state.statusText
+        voice.mediaStandby -> "Standby (tap orb/mic to talk — media won't pause)"
         voice.liveSessionActive -> "Live mode on — speak anytime"
         voice.errorText.isNotBlank() -> voice.errorText
         else -> if (voice.mode == VoiceMode.LIVE) "Tap orb to start Live voice" else "Tap orb to speak"

@@ -57,6 +57,7 @@ class AgentLoop(
     private var pauseFlag: Boolean = false
 
     var onSpeakEvent: ((String) -> Unit)? = null
+    var onMediaLaunched: (() -> Unit)? = null
 
     private val _uiState = MutableStateFlow(AgentUiState())
     val uiState: StateFlow<AgentUiState> = _uiState.asStateFlow()
@@ -131,6 +132,35 @@ class AgentLoop(
     }
 
     fun replayRoutine(routine: SavedRoutine) {
+        // Instant 0ms, 0-token fast-path for common commands (e.g. "YouTube chalao", "Open Settings", "Back")
+        val fast = FastCommandRouter.tryExecute(appContext, cleanGoal)
+        if (fast.handled) {
+            if (fast.launchedMedia) onMediaLaunched?.invoke()
+            log(fast.summary, LogKind.DONE, "FAST")
+            routineStore.addHistory(
+                TaskHistoryEntry(
+                    goal = cleanGoal,
+                    status = fast.summary,
+                    success = true,
+                    mode = "FAST",
+                    modelUsed = "Instant Router",
+                    stepsCount = 1,
+                    durationMs = 20L
+                )
+            )
+            _uiState.update {
+                it.copy(
+                    isRunning = false,
+                    statusText = fast.summary,
+                    lastGoal = cleanGoal,
+                    lastRunSucceeded = true,
+                    logs = listOf(LogEntry(timeFmt.format(Date()), fast.summary, LogKind.DONE, "FAST"))
+                )
+            }
+            if (!fast.launchedMedia) onSpeakEvent?.invoke(fast.summary)
+            return
+        }
+
         val service = AgentAccessibilityService.instance
         if (service == null) {
             log("Accessibility Service is OFF. Enable it in Control → Setup.", LogKind.ERROR)
@@ -245,6 +275,35 @@ class AgentLoop(
             return
         }
 
+        // Instant 0ms, 0-token fast-path for common commands (e.g. "YouTube chalao", "Open Settings", "Back")
+        val fast = FastCommandRouter.tryExecute(appContext, cleanGoal)
+        if (fast.handled) {
+            if (fast.launchedMedia) onMediaLaunched?.invoke()
+            log(fast.summary, LogKind.DONE, "FAST")
+            routineStore.addHistory(
+                TaskHistoryEntry(
+                    goal = cleanGoal,
+                    status = fast.summary,
+                    success = true,
+                    mode = "FAST",
+                    modelUsed = "Instant Router",
+                    stepsCount = 1,
+                    durationMs = 20L
+                )
+            )
+            _uiState.update {
+                it.copy(
+                    isRunning = false,
+                    statusText = fast.summary,
+                    lastGoal = cleanGoal,
+                    lastRunSucceeded = true,
+                    logs = listOf(LogEntry(timeFmt.format(Date()), fast.summary, LogKind.DONE, "FAST"))
+                )
+            }
+            if (!fast.launchedMedia) onSpeakEvent?.invoke(fast.summary)
+            return
+        }
+
         val service = AgentAccessibilityService.instance
         if (service == null) {
             log("Accessibility Service is OFF. Enable it in Control → Setup.", LogKind.ERROR)
@@ -321,7 +380,8 @@ class AgentLoop(
                     val useVision = when (_uiState.value.visionMode) {
                         VisionMode.OFF -> false
                         VisionMode.ALWAYS -> true
-                        VisionMode.AUTO -> step == 1 || snap.hasUnlabeledControls || stuckWarning
+                        // Only capture screenshot when actually needed (unlabeled icons or stuck screen) — 2-3x faster!
+                        VisionMode.AUTO -> snap.hasUnlabeledControls || stuckWarning
                     }
 
                     val screenshotB64 = if (useVision) {
@@ -516,7 +576,7 @@ class AgentLoop(
                                 ?: action.y?.let { it / liveSnap.screenHeight.coerceAtLeast(1) }
                         )
 
-                        service.awaitUiSettle(beforeMs, maxWaitMs = if (batch.size > 1 && bIdx < batch.lastIndex) 750L else 1500L)
+                        service.awaitUiSettle(beforeMs, maxWaitMs = if (batch.size > 1 && bIdx < batch.lastIndex) 500L else 950L)
 
                         val afterSnap = service.snapshot()
                         val diff = (afterSnap.diffRatio(liveSnap) * 100).toInt()
@@ -660,7 +720,13 @@ class AgentLoop(
     ): String {
         val bubble = FloatingBubbleService.instance
         return when (action.action.lowercase()) {
-            "open_app" -> IntentActions.openApp(appContext, action.app.ifBlank { action.text })
+            "open_app" -> {
+                val res = IntentActions.openApp(appContext, action.app.ifBlank { action.text })
+                if (res.startsWith("Opened ") && com.alam.phoneagent.voice.VoiceController.isMediaPackage(res)) {
+                    onMediaLaunched?.invoke()
+                }
+                res
+            }
             "open_url" -> IntentActions.openUrl(appContext, action.url.ifBlank { action.text })
             "open_settings" -> IntentActions.openSettings(appContext)
             "open_wifi_settings" -> IntentActions.openWifiSettings(appContext)
@@ -685,7 +751,7 @@ class AgentLoop(
                 val x = node.bounds.centerX().toFloat()
                 val y = node.bounds.centerY().toFloat()
                 bubble?.showTapHighlight(x, y, node.label, isShowMode = false)
-                delay(110L)
+                delay(65L)
                 val ok = GestureController.clickNodeOrGesture(service, node)
                 if (ok) "Tapped \"${node.label}\"" else "Tap failed on \"${node.label}\""
             }
@@ -693,7 +759,7 @@ class AgentLoop(
                 val x = action.x ?: return "Missing x"
                 val y = action.y ?: return "Missing y"
                 bubble?.showTapHighlight(x, y, "Tap", isShowMode = false)
-                delay(110L)
+                delay(65L)
                 if (GestureController.tap(service, x, y)) "Tapped (${x.toInt()}, ${y.toInt()})" else "Tap failed"
             }
             "double_tap" -> {

@@ -114,7 +114,7 @@ class ContinuousVadRecorder(
         var inSpeech = false
         var triggerStreak = 0
         var silenceFrames = 0
-        var activeSpeechFrames = 0
+        var realVoicedFrames = 0
         var uiTick = 0
         var levelSmooth = 0f
 
@@ -141,7 +141,7 @@ class ContinuousVadRecorder(
                     preRoll.clear()
                     triggerStreak = 0
                     silenceFrames = 0
-                    activeSpeechFrames = 0
+                    realVoicedFrames = 0
                     continue
                 }
 
@@ -176,7 +176,8 @@ class ContinuousVadRecorder(
                             inSpeech = true
                             triggerStreak = 0
                             silenceFrames = 0
-                            activeSpeechFrames = preRoll.size
+                            // Count only actual voiced trigger frames — never pre-roll silence!
+                            realVoicedFrames = TRIGGER_FRAMES
                             utterance.clear()
                             utterance.addAll(preRoll)
                             preRoll.clear()
@@ -191,10 +192,10 @@ class ContinuousVadRecorder(
                     }
                 } else {
                     utterance.add(copy)
-                    activeSpeechFrames++
 
                     if (rms >= keepThresh) {
                         silenceFrames = 0
+                        realVoicedFrames++
                     } else {
                         silenceFrames++
                     }
@@ -210,8 +211,8 @@ class ContinuousVadRecorder(
                         triggerStreak = 0
                         onSpeechStateChanged(false)
 
-                        val voicedFrames = activeSpeechFrames - END_SILENCE_FRAMES
-                        activeSpeechFrames = 0
+                        val voicedFrames = realVoicedFrames
+                        realVoicedFrames = 0
                         if (voicedFrames >= MIN_VOICED_FRAMES || endedByMaxLen) {
                             val wav = encodeWavPcm16(framesCopy)
                             onUtteranceReady(wav)

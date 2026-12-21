@@ -20,6 +20,9 @@ class TrustPreferences(context: Context) {
     private val _autoApproveDelete = MutableStateFlow(prefs.getBoolean(KEY_AUTO_DELETE, false))
     val autoApproveDelete: StateFlow<Boolean> = _autoApproveDelete.asStateFlow()
 
+    private val _allowPhoneDialer = MutableStateFlow(prefs.getBoolean(KEY_ALLOW_PHONE_DIALER, false))
+    val allowPhoneDialer: StateFlow<Boolean> = _allowPhoneDialer.asStateFlow()
+
     private val _trustedPackages = MutableStateFlow(
         (prefs.getStringSet(KEY_TRUSTED_PKGS, emptySet()) ?: emptySet()).toSortedSet()
     )
@@ -33,6 +36,11 @@ class TrustPreferences(context: Context) {
     fun setAutoApproveDelete(enabled: Boolean) {
         _autoApproveDelete.value = enabled
         prefs.edit().putBoolean(KEY_AUTO_DELETE, enabled).apply()
+    }
+
+    fun setAllowPhoneDialer(enabled: Boolean) {
+        _allowPhoneDialer.value = enabled
+        prefs.edit().putBoolean(KEY_ALLOW_PHONE_DIALER, enabled).apply()
     }
 
     fun trustPackage(packageName: String) {
@@ -58,6 +66,7 @@ class TrustPreferences(context: Context) {
         private const val PREFS_NAME = "trust_preferences"
         private const val KEY_AUTO_SEND = "auto_approve_send"
         private const val KEY_AUTO_DELETE = "auto_approve_delete"
+        private const val KEY_ALLOW_PHONE_DIALER = "allow_phone_dialer"
         private const val KEY_TRUSTED_PKGS = "trusted_packages"
     }
 }
@@ -87,12 +96,60 @@ object ConfirmPolicyGate {
         """\b(password|passcode|otp|2fa|grant\s+permission|disable\s+security)\b|पासवर्ड|ओटीपी""",
         RegexOption.IGNORE_CASE
     )
+    private val PHONE_APP_WORD_REGEX = Regex(
+        """\b(phone|dialer|contacts?|phonebook|incallui)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val PHONE_APP_HI_SET = setOf(
+        "फ़ोन", "फोन", "डायलर", "कॉन्टैक्ट", "कॉन्टैक्ट्स", "कांटेक्ट", "कॉल"
+    )
+    private val PHONE_PACKAGES = setOf(
+        "com.samsung.android.dialer",
+        "com.google.android.dialer",
+        "com.android.dialer",
+        "com.android.phone",
+        "com.samsung.android.app.contacts",
+        "com.google.android.contacts",
+        "com.android.contacts",
+        "com.android.incallui",
+        "com.samsung.android.incallui"
+    )
+    private val PHONE_GOAL_REGEX = Regex(
+        """\b(call|calling|dial|dialer|phone|phonebook|contacts?|ring)\b|कॉल|फ़ोन|फोन|डायलर|कॉन्टैक्ट|कांटेक्ट|नंबर\s+मिला""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isPhoneAppName(rawApp: String): Boolean {
+        val clean = rawApp.trim().lowercase()
+        if (clean.isEmpty()) return false
+        return clean in PHONE_PACKAGES ||
+            clean in PHONE_APP_HI_SET ||
+            PHONE_APP_WORD_REGEX.containsMatchIn(clean) ||
+            PHONE_APP_HI_SET.any { clean == it || clean.startsWith("$it ") || clean.endsWith(" $it") } ||
+            clean.contains(".dialer") ||
+            clean.contains(".incallui") ||
+            clean.contains(".android.contacts") ||
+            clean.contains(".android.phone") ||
+            clean.contains(".app.contacts")
+    }
+
+    fun isPhoneDialerAction(action: AgentAction): Boolean {
+        val act = action.action.lowercase()
+        if (act == "dial_number") return true
+        if (act == "open_app") {
+            return isPhoneAppName(action.app.ifBlank { action.text })
+        }
+        return false
+    }
+
+    fun goalExplicitlyRequestsPhone(goal: String): Boolean =
+        PHONE_GOAL_REGEX.containsMatchIn(goal)
 
     fun evaluateRisk(action: AgentAction, targetLabel: String): RiskLevel {
         val declared = action.risk
         if (declared != RiskLevel.SAFE) return declared
 
-        if (action.action in setOf("share_text", "dial_number")) {
+        if (action.action in setOf("share_text", "dial_number") || isPhoneDialerAction(action)) {
             return RiskLevel.EXTERNAL_SEND
         }
 

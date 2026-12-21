@@ -19,7 +19,8 @@ object FastCommandRouter {
     data class FastResult(
         val handled: Boolean,
         val summary: String = "",
-        val launchedMedia: Boolean = false
+        val launchedMedia: Boolean = false,
+        val blocked: Boolean = false
     )
 
     private val FILLER_PREFIX = Regex(
@@ -98,7 +99,7 @@ object FastCommandRouter {
         return rawApp
     }
 
-    fun tryExecute(context: Context, rawGoal: String): FastResult {
+    fun tryExecute(context: Context, rawGoal: String, allowPhoneDialer: Boolean = false): FastResult {
         val low = normalize(rawGoal)
         if (low.isEmpty()) return FastResult(false)
 
@@ -248,6 +249,13 @@ object FastCommandRouter {
         val rawApp = matchSimpleOpenApp(low)
         if (rawApp != null) {
             val mapped = normalizeAppAlias(rawApp)
+            if (!allowPhoneDialer && ConfirmPolicyGate.isPhoneAppName(mapped)) {
+                return FastResult(
+                    handled = true,
+                    summary = "Blocked $mapped — enable 'Allow Auto-Open Phone / Dialer' in Control → Safety",
+                    blocked = true
+                )
+            }
             val out = IntentActions.openApp(context, mapped)
             if (out.startsWith("Opened ")) {
                 val isMedia = mapped.lowercase() in setOf(

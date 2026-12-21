@@ -184,7 +184,7 @@ private fun SetupSection(app: PhoneAgentApp) {
         }
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Voice Language (Speech + TTS)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("en-IN" to "English (IN)", "en-US" to "English (US)", "hi-IN" to "Hindi").forEach { (tag, label) ->
@@ -301,12 +301,13 @@ private fun SafetySection(app: PhoneAgentApp) {
     val blocked by app.targetAppGuard.blockedPackages.collectAsState()
     val autoSend by app.trustPreferences.autoApproveSend.collectAsState()
     val autoDelete by app.trustPreferences.autoApproveDelete.collectAsState()
+    val allowPhoneDialer by app.trustPreferences.allowPhoneDialer.collectAsState()
     val trustedApps by app.trustPreferences.trustedPackages.collectAsState()
     var newPkg by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -339,6 +340,17 @@ private fun SafetySection(app: PhoneAgentApp) {
                         Text("Payments, UPI & OTP still always ask", color = TextMuted, fontSize = 10.5.sp)
                     }
                     Switch(checked = autoDelete, onCheckedChange = { app.trustPreferences.setAutoApproveDelete(it) })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Allow Auto-Open Phone / Dialer", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                        Text("OFF blocks unrequested Phone, Dialer & Contacts jumps", color = TextMuted, fontSize = 10.5.sp)
+                    }
+                    Switch(checked = allowPhoneDialer, onCheckedChange = { app.trustPreferences.setAllowPhoneDialer(it) })
                 }
             }
         }

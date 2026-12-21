@@ -46,35 +46,40 @@ class UniversalLlmClient {
             val start = System.currentTimeMillis()
             val useImage = imageBase64Jpeg != null && profile.supportsVision
 
-            val request = when (profile.protocol) {
-                ProviderProtocol.OPENAI_COMPATIBLE -> buildOpenAiRequest(
-                    profile, apiKey, base, systemPrompt, userPrompt, if (useImage) imageBase64Jpeg else null
+            val rawBody = if (profile.protocol == ProviderProtocol.GEMINI_NATIVE) {
+                val (url, body) = buildGeminiPayload(
+                    profile, systemPrompt, userPrompt, if (useImage) imageBase64Jpeg else null
                 )
-                ProviderProtocol.GEMINI_NATIVE -> buildGeminiRequest(
-                    profile, apiKey, base, systemPrompt, userPrompt, if (useImage) imageBase64Jpeg else null
-                )
-                ProviderProtocol.ANTHROPIC_NATIVE -> buildAnthropicRequest(
-                    profile, apiKey, base, systemPrompt, userPrompt, if (useImage) imageBase64Jpeg else null
-                )
+                executeGeminiWithThinkingFallback(url, body, profile, apiKey, errPrefix = "")
+            } else {
+                val request = when (profile.protocol) {
+                    ProviderProtocol.OPENAI_COMPATIBLE -> buildOpenAiRequest(
+                        profile, apiKey, base, systemPrompt, userPrompt, if (useImage) imageBase64Jpeg else null
+                    )
+                    ProviderProtocol.ANTHROPIC_NATIVE -> buildAnthropicRequest(
+                        profile, apiKey, base, systemPrompt, userPrompt, if (useImage) imageBase64Jpeg else null
+                    )
+                    ProviderProtocol.GEMINI_NATIVE -> error("unreachable")
+                }
+                client.newCall(request).execute().use { resp ->
+                    val bodyText = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        error("HTTP ${resp.code}: ${bodyText.take(300)}")
+                    }
+                    bodyText
+                }
             }
 
-            client.newCall(request).execute().use { resp ->
-                val rawBody = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val snippet = rawBody.take(300)
-                    error("HTTP ${resp.code}: $snippet")
-                }
-                val text = when (profile.protocol) {
-                    ProviderProtocol.OPENAI_COMPATIBLE -> parseOpenAiResponse(rawBody)
-                    ProviderProtocol.GEMINI_NATIVE -> parseGeminiResponse(rawBody)
-                    ProviderProtocol.ANTHROPIC_NATIVE -> parseAnthropicResponse(rawBody)
-                }
-                LlmResponse(
-                    text = text.trim(),
-                    latencyMs = System.currentTimeMillis() - start,
-                    modelUsed = profile.modelId
-                )
+            val text = when (profile.protocol) {
+                ProviderProtocol.OPENAI_COMPATIBLE -> parseOpenAiResponse(rawBody)
+                ProviderProtocol.GEMINI_NATIVE -> parseGeminiResponse(rawBody)
+                ProviderProtocol.ANTHROPIC_NATIVE -> parseAnthropicResponse(rawBody)
             }
+            LlmResponse(
+                text = text.trim(),
+                latencyMs = System.currentTimeMillis() - start,
+                modelUsed = profile.modelId
+            )
         }
     }
 
@@ -102,44 +107,40 @@ class UniversalLlmClient {
             val base = profile.baseUrl.trim().trimEnd('/')
             require(base.startsWith("https://")) { "Base URL must start with https://" }
 
-            val request = when {
-                profile.protocol == ProviderProtocol.GEMINI_NATIVE -> {
-                    val cleanModel = profile.modelId.removePrefix("models/")
-                    val url = "$base/models/$cleanModel:generateContent"
-                    val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
-                    val genCfg = JSONObject()
-                        .put("temperature", 0.0)
-                        .put("maxOutputTokens", 64)
-                    if (cleanModel.contains("2.5-flash")) {
-                        genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                    }
-                    val parts = JSONArray().apply {
-                        put(
-                            JSONObject().put(
-                                "text",
-                                "Transcribe only the exact spoken words in English, Hindi, or Hinglish. " +
-                                    "Output ONLY the spoken transcript, no quotes or commentary. " +
-                                    "If there is only silence, breathing, tapping, or faint background noise, return strictly empty string."
-                            )
+            if (profile.protocol == ProviderProtocol.GEMINI_NATIVE) {
+                val cleanModel = profile.modelId.removePrefix("models/")
+                val url = "$base/models/$cleanModel:generateContent"
+                val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+                val genCfg = JSONObject()
+                    .put("temperature", 0.0)
+                    .put("maxOutputTokens", 64)
+                    .apply { applyGeminiThinkingConfig(this, cleanModel) }
+                val parts = JSONArray().apply {
+                    put(
+                        JSONObject().put(
+                            "text",
+                            "Transcribe only the exact spoken words in English, Hindi, or Hinglish. " +
+                                "Output ONLY the spoken transcript, no quotes or commentary. " +
+                                "If there is only silence, breathing, tapping, or faint background noise, return strictly empty string."
                         )
-                        put(
-                            JSONObject().put(
-                                "inline_data",
-                                JSONObject()
-                                    .put("mime_type", "audio/wav")
-                                    .put("data", b64)
-                            )
+                    )
+                    put(
+                        JSONObject().put(
+                            "inline_data",
+                            JSONObject()
+                                .put("mime_type", "audio/wav")
+                                .put("data", b64)
                         )
-                    }
-                    val body = JSONObject()
-                        .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
-                        .put("generationConfig", genCfg)
-                    Request.Builder()
-                        .url(url)
-                        .post(body.toString().toRequestBody(jsonMedia))
-                        .also { applyAuthAndHeaders(it, profile, apiKey) }
-                        .build()
+                    )
                 }
+                val body = JSONObject()
+                    .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+                    .put("generationConfig", genCfg)
+                val rawBody = executeGeminiWithThinkingFallback(url, body, profile, apiKey, errPrefix = "STT ")
+                return@runCatching parseGeminiResponse(rawBody).trim().trim('"', '\'', '“', '”').trim()
+            }
+
+            val request = when {
                 base.contains("api.groq.com") || base.contains("api.openai.com") -> {
                     val url = "$base/audio/transcriptions"
                     val model = if (base.contains("api.groq.com")) "whisper-large-v3-turbo" else "whisper-1"
@@ -330,14 +331,74 @@ class UniversalLlmClient {
             .build()
     }
 
-    private fun buildGeminiRequest(
+    /**
+     * Minimizes hidden thinking latency across Gemini 2.5 and Gemini 3.x models:
+     * - Gemini 2.5 Flash: thinkingBudget = 0
+     * - Gemini 3.x (incl. gemini-3.5-flash-lite): thinkingLevel = "MINIMAL"
+     */
+    private fun applyGeminiThinkingConfig(genCfg: JSONObject, cleanModel: String) {
+        val low = cleanModel.removePrefix("models/").lowercase()
+        when {
+            low.contains("2.5-flash") -> {
+                genCfg.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            }
+            low.contains("gemini-3") -> {
+                genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+            }
+        }
+    }
+
+    /**
+     * Sends a Gemini generateContent JSON request; if HTTP 400 complains about
+     * thinkingConfig on a model variant that does not support it, removes
+     * thinkingConfig and retries once cleanly.
+     */
+    private fun executeGeminiWithThinkingFallback(
+        url: String,
+        body: JSONObject,
         profile: ApiProviderProfile,
         apiKey: String,
-        base: String,
+        errPrefix: String
+    ): String {
+        fun buildReq(): Request = Request.Builder()
+            .url(url)
+            .post(body.toString().toRequestBody(jsonMedia))
+            .also { applyAuthAndHeaders(it, profile, apiKey) }
+            .build()
+
+        client.newCall(buildReq()).execute().use { resp ->
+            val rawBody = resp.body?.string().orEmpty()
+            if (resp.isSuccessful) return rawBody
+
+            val genCfg = body.optJSONObject("generationConfig")
+            val hadThinking = genCfg?.has("thinkingConfig") == true
+            val mentionsThinkingError = rawBody.contains("thinking", ignoreCase = true) ||
+                rawBody.contains("Unknown name", ignoreCase = true) ||
+                rawBody.contains("not supported", ignoreCase = true) ||
+                rawBody.contains("Invalid value", ignoreCase = true)
+
+            if (resp.code == 400 && hadThinking && mentionsThinkingError) {
+                genCfg?.remove("thinkingConfig")
+                client.newCall(buildReq()).execute().use { retryResp ->
+                    val retryBody = retryResp.body?.string().orEmpty()
+                    if (!retryResp.isSuccessful) {
+                        error("${errPrefix}HTTP ${retryResp.code}: ${retryBody.take(if (errPrefix.isEmpty()) 300 else 180)}")
+                    }
+                    return retryBody
+                }
+            }
+
+            error("${errPrefix}HTTP ${resp.code}: ${rawBody.take(if (errPrefix.isEmpty()) 300 else 180)}")
+        }
+    }
+
+    private fun buildGeminiPayload(
+        profile: ApiProviderProfile,
         systemPrompt: String,
         userPrompt: String,
         imageBase64Jpeg: String?
-    ): Request {
+    ): Pair<String, JSONObject> {
+        val base = profile.baseUrl.trim().trimEnd('/')
         val cleanModel = profile.modelId.removePrefix("models/")
         val url = "$base/models/$cleanModel:generateContent"
 
@@ -355,31 +416,20 @@ class UniversalLlmClient {
             }
         }
 
+        val genCfg = JSONObject()
+            .put("temperature", profile.temperature.toDouble())
+            .put("maxOutputTokens", profile.maxTokens.coerceIn(128, 600))
+            .apply { applyGeminiThinkingConfig(this, cleanModel) }
+
         val body = JSONObject().apply {
             put(
                 "system_instruction",
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
             )
             put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
-            put(
-                "generationConfig",
-                JSONObject()
-                    .put("temperature", profile.temperature.toDouble())
-                    .put("maxOutputTokens", profile.maxTokens.coerceIn(128, 600))
-                    .apply {
-                        // Disable hidden thinking tokens on Gemini 2.5 Flash for 3-5x faster actions!
-                        if (cleanModel.contains("2.5-flash")) {
-                            put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
-                    }
-            )
+            put("generationConfig", genCfg)
         }
-
-        return Request.Builder()
-            .url(url)
-            .post(body.toString().toRequestBody(jsonMedia))
-            .also { applyAuthAndHeaders(it, profile, apiKey) }
-            .build()
+        return url to body
     }
 
     private fun buildAnthropicRequest(

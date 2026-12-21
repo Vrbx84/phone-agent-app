@@ -219,12 +219,28 @@ class AgentLoop(
                         pressEnter = step.pressEnter
                     )
 
-                    val risk = ConfirmPolicyGate.evaluateRisk(action, step.targetLabel.ifBlank { step.app })
-                    if (ConfirmPolicyGate.requiresUserApproval(risk, snap.packageName, trustPrefs)) {
-                        val decision = requestApproval(action, step.targetLabel, snap.packageName, risk)
+                    val targetLabel = step.targetLabel.ifBlank { step.app.ifBlank { step.action } }
+                    val isPhoneAction = ConfirmPolicyGate.isPhoneDialerAction(action)
+                    if (isPhoneAction && !trustPrefs.allowPhoneDialer.value) {
+                        if (!ConfirmPolicyGate.goalExplicitlyRequestsPhone(routine.goal)) {
+                            val msg = "Blocked unrequested Phone/Dialer ($targetLabel) — toggle is OFF in Control → Safety"
+                            log(msg, LogKind.SAFETY, "BLOCKED")
+                            finishRun(routine.goal, msg, false, "REPLAY", "Routine", idx + 1, startMs, routine.steps)
+                            return@launch
+                        }
+                        val decision = requestApproval(action, targetLabel, snap.packageName, RiskLevel.EXTERNAL_SEND)
                         if (decision == ApprovalDecision.DENY) {
                             finishRun(routine.goal, "Denied by user", false, "REPLAY", "Routine", idx + 1, startMs, routine.steps)
                             return@launch
+                        }
+                    } else {
+                        val risk = ConfirmPolicyGate.evaluateRisk(action, step.targetLabel.ifBlank { step.app })
+                        if (ConfirmPolicyGate.requiresUserApproval(risk, snap.packageName, trustPrefs)) {
+                            val decision = requestApproval(action, step.targetLabel, snap.packageName, risk)
+                            if (decision == ApprovalDecision.DENY) {
+                                finishRun(routine.goal, "Denied by user", false, "REPLAY", "Routine", idx + 1, startMs, routine.steps)
+                                return@launch
+                            }
                         }
                     }
 
@@ -262,10 +278,34 @@ class AgentLoop(
         }
 
         // Instant 0ms, 0-token fast-path for common commands (e.g. "YouTube chalao", "Open Settings", "Back", "Scroll down")
-        val fast = FastCommandRouter.tryExecute(appContext, cleanGoal)
+        val fast = FastCommandRouter.tryExecute(appContext, cleanGoal, trustPrefs.allowPhoneDialer.value)
         if (fast.handled) {
             // Cancel any stale in-flight LLM step so it can NEVER execute late on the new screen!
             cancelActive()
+            if (fast.blocked) {
+                log(fast.summary, LogKind.SAFETY, "BLOCKED")
+                routineStore.addHistory(
+                    TaskHistoryEntry(
+                        goal = cleanGoal,
+                        status = fast.summary,
+                        success = false,
+                        mode = "FAST",
+                        modelUsed = "Safety Guard",
+                        stepsCount = 1,
+                        durationMs = 10L
+                    )
+                )
+                _uiState.update {
+                    it.copy(
+                        isRunning = false,
+                        statusText = fast.summary,
+                        lastGoal = cleanGoal,
+                        lastRunSucceeded = false,
+                        logs = listOf(LogEntry(timeFmt.format(Date()), fast.summary, LogKind.SAFETY, "BLOCKED"))
+                    )
+                }
+                return
+            }
             if (fast.launchedMedia) onMediaLaunched?.invoke()
             log(fast.summary, LogKind.DONE, "FAST")
             routineStore.addHistory(
@@ -538,7 +578,22 @@ class AgentLoop(
                             ?: action.app.ifBlank { action.url.ifBlank { action.number.ifBlank { action.action } } }
                         val risk = ConfirmPolicyGate.evaluateRisk(action, targetLabel)
 
-                        if (ConfirmPolicyGate.requiresUserApproval(risk, liveSnap.packageName, trustPrefs)) {
+                        // Hard Phone/Dialer guard: block unrequested jumps whenever Control -> Safety toggle is OFF
+                        val isPhoneAction = ConfirmPolicyGate.isPhoneDialerAction(action)
+                        if (isPhoneAction && !trustPrefs.allowPhoneDialer.value) {
+                            if (!ConfirmPolicyGate.goalExplicitlyRequestsPhone(cleanGoal)) {
+                                log("Blocked unrequested Phone/Dialer (${targetLabel})", LogKind.SAFETY, "BLOCKED")
+                                history.add("Step $step: BLOCKED unrequested ${action.action}($targetLabel) — user did NOT ask to call/open Phone.")
+                                break
+                            }
+                            val decision = requestApproval(action, targetLabel, liveSnap.packageName, RiskLevel.EXTERNAL_SEND)
+                            if (decision == ApprovalDecision.DENY) {
+                                log("Denied Phone/Dialer action by user. Stopping safely.", LogKind.SAFETY, "DENY")
+                                finishRun(cleanGoal, "Denied by user", false, mode.shortLabel, usedModel, step, startMs, recorded)
+                                return@launch
+                            }
+                            log("Approved Phone/Dialer once", LogKind.SAFETY, "OK")
+                        } else if (ConfirmPolicyGate.requiresUserApproval(risk, liveSnap.packageName, trustPrefs)) {
                             val decision = requestApproval(action, targetLabel, liveSnap.packageName, risk)
                             if (decision == ApprovalDecision.DENY) {
                                 log("Denied by user (${risk.label}). Stopping safely.", LogKind.SAFETY, "DENY")

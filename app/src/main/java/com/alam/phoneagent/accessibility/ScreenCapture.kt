@@ -9,13 +9,17 @@ import android.graphics.RectF
 import android.os.Build
 import android.util.Base64
 import android.view.Display
+import com.alam.phoneagent.overlay.FloatingBubbleService
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 
 /**
- * Android 11+ (API 30+) no-root screenshot capture with optional
- * Set-of-Mark (SoM) numbered bounding boxes over interactive nodes.
+ * Android 11+ (API 30+) no-root screenshot capture with:
+ * - Temporary auto-hide of PhoneAgent's own floating bubble for clean vision input
+ * - High-contrast numbered Set-of-Mark (SoM) bounding boxes
+ * - Fast downscaled JPEG Base64 encoding for low-latency API uploads
  */
 object ScreenCapture {
 
@@ -27,7 +31,16 @@ object ScreenCapture {
     ): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
 
-        val rawBitmap = takeScreenshotCompat(service) ?: return null
+        val bubble = FloatingBubbleService.instance
+        bubble?.setTemporarilyHidden(true)
+        if (bubble != null) delay(55L)
+
+        val rawBitmap = try {
+            takeScreenshotCompat(service)
+        } finally {
+            bubble?.setTemporarilyHidden(false)
+        } ?: return null
+
         val softBitmap = try {
             rawBitmap.copy(Bitmap.Config.ARGB_8888, true)
         } finally {
@@ -35,14 +48,12 @@ object ScreenCapture {
         } ?: return null
 
         val scaledBitmap = try {
-            val scale = if (softBitmap.width > maxWidthPx) {
-                maxWidthPx.toFloat() / softBitmap.width.toFloat()
-            } else {
-                1f
-            }
             if (drawSetOfMark && nodes.isNotEmpty()) {
                 drawMarks(softBitmap, nodes)
             }
+            val scale = if (softBitmap.width > maxWidthPx) {
+                maxWidthPx.toFloat() / softBitmap.width.toFloat()
+            } else 1f
             if (scale < 1f) {
                 val targetH = (softBitmap.height * scale).toInt().coerceAtLeast(1)
                 Bitmap.createScaledBitmap(softBitmap, maxWidthPx, targetH, true).also {
@@ -51,14 +62,14 @@ object ScreenCapture {
             } else {
                 softBitmap
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             softBitmap.recycle()
             return null
         }
 
         return try {
             val out = ByteArrayOutputStream()
-            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 72, out)
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         } finally {
             scaledBitmap.recycle()
@@ -70,15 +81,20 @@ object ScreenCapture {
         val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 3f
-            color = Color.argb(210, 59, 130, 246)
+            color = Color.argb(215, 6, 182, 212)
         }
         val tagBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.argb(230, 30, 64, 175)
+            color = Color.argb(235, 15, 23, 42)
+        }
+        val tagBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = Color.argb(230, 56, 189, 248)
         }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 26f
+            textSize = 25f
             isFakeBoldText = true
         }
 
@@ -92,12 +108,13 @@ object ScreenCapture {
                 r.bottom.toFloat().coerceIn(0f, bitmap.height.toFloat())
             )
             if (rectF.width() < 12f || rectF.height() < 12f) continue
-            canvas.drawRect(rectF, boxPaint)
+            canvas.drawRoundRect(rectF, 6f, 6f, boxPaint)
 
             val label = "${item.id}"
             val tw = textPaint.measureText(label)
-            val tagRect = RectF(rectF.left, rectF.top, rectF.left + tw + 14f, rectF.top + 32f)
-            canvas.drawRoundRect(tagRect, 6f, 6f, tagBgPaint)
+            val tagRect = RectF(rectF.left, rectF.top, rectF.left + tw + 14f, rectF.top + 31f)
+            canvas.drawRoundRect(tagRect, 7f, 7f, tagBgPaint)
+            canvas.drawRoundRect(tagRect, 7f, 7f, tagBorderPaint)
             canvas.drawText(label, tagRect.left + 7f, tagRect.bottom - 7f, textPaint)
         }
     }

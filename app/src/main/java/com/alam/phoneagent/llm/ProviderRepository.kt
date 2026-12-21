@@ -9,8 +9,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Stores universal AI provider profiles.
- * Metadata is stored as JSON; API keys are strictly encrypted in Android Keystore (AES-256-GCM).
+ * Stores universal AI provider profiles with:
+ * - Android Keystore AES-256-GCM encryption for API keys
+ * - Ordered priority list for automatic failover
+ * - Live latency & call counters
  */
 class ProviderRepository(
     context: Context,
@@ -31,6 +33,23 @@ class ProviderRepository(
         return list.firstOrNull { it.id == _activeId.value } ?: list.firstOrNull()
     }
 
+    /**
+     * Returns the ordered failover chain: active profile first, then any other
+     * configured profiles that have a valid stored API key.
+     */
+    fun getFailoverChain(includeBackups: Boolean): List<Pair<ApiProviderProfile, String>> {
+        val active = getActiveProfile() ?: return emptyList()
+        val ordered = mutableListOf(active)
+        if (includeBackups) {
+            for (p in _profiles.value) {
+                if (p.id != active.id && hasApiKey(p.id) && p.modelId.isNotBlank()) {
+                    ordered += p
+                }
+            }
+        }
+        return ordered.map { it to getApiKey(it.id) }
+    }
+
     fun getApiKey(profileId: String): String =
         secureKeyStore.getSecret(secretKeyFor(profileId))
 
@@ -40,6 +59,30 @@ class ProviderRepository(
         if (_profiles.value.none { it.id == profileId }) return
         _activeId.value = profileId
         prefs.edit().putString(KEY_ACTIVE_ID, profileId).apply()
+    }
+
+    fun moveUp(profileId: String) {
+        val list = _profiles.value.toMutableList()
+        val idx = list.indexOfFirst { it.id == profileId }
+        if (idx <= 0) return
+        val item = list.removeAt(idx)
+        list.add(idx - 1, item)
+        _profiles.value = list
+        saveProfiles(list)
+    }
+
+    fun recordCallResult(profileId: String, latencyMs: Long, errorMsg: String = "") {
+        val updated = _profiles.value.map {
+            if (it.id == profileId) {
+                it.copy(
+                    lastLatencyMs = if (latencyMs > 0) latencyMs else it.lastLatencyMs,
+                    totalCalls = it.totalCalls + 1,
+                    lastError = errorMsg.take(120)
+                )
+            } else it
+        }
+        _profiles.value = updated
+        saveProfiles(updated)
     }
 
     fun upsertProfile(profile: ApiProviderProfile, apiKey: String?) {
@@ -94,7 +137,10 @@ class ProviderRepository(
                     authPrefix = o.optString("authPrefix", "Bearer "),
                     customHeadersJson = o.optString("customHeadersJson", ""),
                     maxTokens = o.optInt("maxTokens", 1024),
-                    temperature = o.optDouble("temperature", 0.2).toFloat()
+                    temperature = o.optDouble("temperature", 0.2).toFloat(),
+                    lastLatencyMs = o.optLong("lastLatencyMs", 0L),
+                    totalCalls = o.optInt("totalCalls", 0),
+                    lastError = o.optString("lastError", "")
                 )
             }
             if (list.isEmpty()) defaultSeedProfiles() else list
@@ -117,6 +163,9 @@ class ProviderRepository(
                     put("customHeadersJson", p.customHeadersJson)
                     put("maxTokens", p.maxTokens)
                     put("temperature", p.temperature.toDouble())
+                    put("lastLatencyMs", p.lastLatencyMs)
+                    put("totalCalls", p.totalCalls)
+                    put("lastError", p.lastError)
                 }
             )
         }

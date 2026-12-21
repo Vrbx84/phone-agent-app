@@ -20,30 +20,40 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Skydive-inspired real-time agent loop:
- * Observe (Tree + Optional SoM Screenshot) -> Guard -> Decide (Any LLM API) ->
- * ConfirmPolicyGate -> Act (Tap Highlight / Show Highlight / Intent) -> Event-Driven Settle.
- * Supports mid-task live steering (`steer()`), Do vs Show modes, and instant red STOP.
+ * Flagship autonomous Android agent engine:
+ * - Multi-action batching (`actions: [...]`) for Skydive-class speed
+ * - Direct AccessibilityNode actions with smooth gesture fallback
+ * - Adaptive Vision (`OFF` / `AUTO` / `ALWAYS` Set-of-Mark)
+ * - Automatic multi-provider failover on API errors/rate limits
+ * - `ask_user` human collaboration + mid-task live `steer()` + Pause/Resume
+ * - Zero-token Saved Routine replay with AI self-healing fallback
+ * - Mandatory ConfirmPolicyGate & TargetAppGuard safety boundaries
  */
 class AgentLoop(
     private val appContext: Context,
     private val providerRepo: ProviderRepository,
     private val llmClient: UniversalLlmClient,
-    private val targetAppGuard: TargetAppGuard
+    private val targetAppGuard: TargetAppGuard,
+    private val routineStore: RoutineStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var runJob: Job? = null
-    private val pendingGate = ConfirmPolicyGate.PendingGate()
+    private val pendingConfirm = ConfirmPolicyGate.PendingGate<Boolean>()
+    private val pendingQuestion = ConfirmPolicyGate.PendingGate<String>()
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     @Volatile
     private var steeringNote: String = ""
+
+    @Volatile
+    private var pauseFlag: Boolean = false
 
     var onSpeakEvent: ((String) -> Unit)? = null
 
@@ -54,79 +64,232 @@ class AgentLoop(
         _uiState.update { it.copy(mode = mode) }
     }
 
-    fun setUseVisionSoM(enabled: Boolean) {
-        _uiState.update { it.copy(useVisionSoM = enabled) }
+    fun setVisionMode(mode: VisionMode) {
+        _uiState.update { it.copy(visionMode = mode) }
+    }
+
+    fun setAutoFailover(enabled: Boolean) {
+        _uiState.update { it.copy(autoFailover = enabled) }
     }
 
     fun setMaxSteps(steps: Int) {
-        _uiState.update { it.copy(maxSteps = steps.coerceIn(5, 30)) }
+        _uiState.update { it.copy(maxSteps = steps.coerceIn(5, 35)) }
+    }
+
+    fun togglePause() {
+        if (!_uiState.value.isRunning) return
+        pauseFlag = !pauseFlag
+        _uiState.update {
+            it.copy(
+                isPaused = pauseFlag,
+                statusText = if (pauseFlag) "Paused" else "Resuming..."
+            )
+        }
+        log(if (pauseFlag) "⏸ Paused by user" else "▶ Resumed", LogKind.SAFETY)
     }
 
     fun approvePending(allowed: Boolean) {
         _uiState.update { it.copy(pendingConfirmation = null) }
-        pendingGate.resolve(allowed)
+        pendingConfirm.resolve(allowed)
     }
 
-    /**
-     * Skydive-style mid-task steering: lets the user redirect the agent on the fly
-     * without canceling or losing progress.
-     */
+    fun answerQuestion(answer: String) {
+        val clean = answer.trim()
+        if (clean.isEmpty()) return
+        _uiState.update { it.copy(pendingQuestion = null) }
+        pendingQuestion.resolve(clean)
+    }
+
     fun steer(instruction: String) {
         val clean = instruction.trim()
         if (clean.isEmpty()) return
         steeringNote = clean
-        log("🧭 Steering queued: \"$clean\"", LogKind.ACTION)
+        log("Steer queued: \"$clean\"", LogKind.ACTION, "STEER")
     }
 
-    fun start(goal: String) {
+    fun saveLastAsRoutine(customTitle: String = ""): Boolean {
+        val st = _uiState.value
+        if (st.lastRecordedSteps.isEmpty() || st.lastGoal.isBlank()) return false
+        val saved = routineStore.saveRoutine(
+            title = customTitle.ifBlank { st.lastGoal.take(36) },
+            goal = st.lastGoal,
+            steps = st.lastRecordedSteps
+        )
+        log("Saved routine: \"${saved.title}\" (${saved.steps.size} steps)", LogKind.ROUTINE, "SAVED")
+        onSpeakEvent?.invoke("रूटीन सेव हो गया।")
+        return true
+    }
+
+    fun replayRoutine(routine: SavedRoutine) {
+        val service = AgentAccessibilityService.instance
+        if (service == null) {
+            log("Accessibility Service is OFF. Enable it in Control → Setup.", LogKind.ERROR)
+            onSpeakEvent?.invoke("पहले एक्सेसिबिलिटी सर्विस चालू करें।")
+            return
+        }
+        if (routine.steps.isEmpty()) {
+            start(routine.goal)
+            return
+        }
+
+        cancelActive()
+        val startMs = System.currentTimeMillis()
+        _uiState.update {
+            it.copy(
+                isRunning = true,
+                isPaused = false,
+                isReplay = true,
+                currentStep = 0,
+                statusText = "Replaying \"${routine.title}\"...",
+                pausedReason = "",
+                activeModelLabel = "Zero-Token Replay",
+                lastGoal = routine.goal,
+                lastRunSucceeded = false,
+                lastRecordedSteps = routine.steps,
+                logs = emptyList()
+            )
+        }
+        log("Replaying routine: \"${routine.title}\" (0 tokens)", LogKind.ROUTINE, "REPLAY")
+
+        runJob = scope.launch {
+            try {
+                for ((idx, step) in routine.steps.withIndex()) {
+                    awaitIfPaused()
+                    val snap = service.snapshot()
+                    if (targetAppGuard.isBlocked(snap.packageName)) {
+                        pauseForBlockedApp(snap.packageName)
+                        return@launch
+                    }
+
+                    _uiState.update {
+                        it.copy(
+                            currentStep = idx + 1,
+                            maxSteps = routine.steps.size,
+                            statusText = "Replay ${idx + 1}/${routine.steps.size}"
+                        )
+                    }
+
+                    val matchedNode = if (step.targetLabel.isNotBlank()) {
+                        snap.nodes.firstOrNull {
+                            it.label.equals(step.targetLabel, ignoreCase = true) ||
+                                it.text.contains(step.targetLabel, ignoreCase = true) ||
+                                it.contentDesc.contains(step.targetLabel, ignoreCase = true)
+                        }
+                    } else null
+
+                    val action = AgentAction(
+                        action = step.action,
+                        nodeId = matchedNode?.id,
+                        x = if (matchedNode == null && step.normX != null) step.normX * snap.screenWidth else null,
+                        y = if (matchedNode == null && step.normY != null) step.normY * snap.screenHeight else null,
+                        app = step.app,
+                        url = step.url,
+                        text = step.text,
+                        direction = step.direction,
+                        hour = step.hour,
+                        minute = step.minute,
+                        seconds = step.seconds,
+                        message = step.message,
+                        pressEnter = step.pressEnter
+                    )
+
+                    val risk = ConfirmPolicyGate.evaluateRisk(action, step.targetLabel.ifBlank { step.app })
+                    if (ConfirmPolicyGate.requiresUserApproval(risk)) {
+                        val approved = requestApproval(action, step.targetLabel, snap.packageName, risk)
+                        if (!approved) {
+                            finishRun(routine.goal, "Denied by user", false, "REPLAY", "Routine", idx + 1, startMs, routine.steps)
+                            return@launch
+                        }
+                    }
+
+                    val beforeMs = System.currentTimeMillis()
+                    val outcome = executeAction(service, snap, action)
+                    val failed = outcome.startsWith("Node") || outcome.contains("failed", ignoreCase = true) || outcome.contains("not found", ignoreCase = true)
+                    log(outcome, if (failed) LogKind.SAFETY else LogKind.ACTION, "STEP ${idx + 1}")
+
+                    if (failed) {
+                        log("Screen changed — handing over to AI self-healing!", LogKind.SAFETY, "HEAL")
+                        start(routine.goal, resumeLogs = true)
+                        return@launch
+                    }
+
+                    service.awaitUiSettle(beforeMs, maxWaitMs = 1500L)
+                }
+
+                routineStore.recordRoutineRun(routine.id)
+                onSpeakEvent?.invoke("रूटीन पूरा हो गया।")
+                finishRun(routine.goal, "Routine completed", true, "REPLAY", "Zero-Token", routine.steps.size, startMs, routine.steps)
+            } catch (_: CancellationException) {
+                // Clean cancel
+            } catch (e: Exception) {
+                log("Replay error: ${e.message}", LogKind.ERROR)
+                finishRun(routine.goal, "Error: ${e.message}", false, "REPLAY", "Zero-Token", _uiState.value.currentStep, startMs, routine.steps)
+            }
+        }
+    }
+
+    fun start(goal: String, resumeLogs: Boolean = false) {
         val cleanGoal = goal.trim()
         if (cleanGoal.isEmpty()) {
-            log("Please enter a task first.", LogKind.ERROR)
+            log("Please enter or speak a task first.", LogKind.ERROR)
             return
         }
 
         val service = AgentAccessibilityService.instance
         if (service == null) {
-            log("Accessibility Service is OFF. Enable it in Setup first.", LogKind.ERROR)
+            log("Accessibility Service is OFF. Enable it in Control → Setup.", LogKind.ERROR)
+            onSpeakEvent?.invoke("पहले एक्सेसिबिलिटी सर्विस चालू करें।")
             return
         }
 
-        val profile = providerRepo.getActiveProfile()
-        if (profile == null) {
-            log("No AI model/API configured. Add one in the Models tab.", LogKind.ERROR)
+        val chain = providerRepo.getFailoverChain(_uiState.value.autoFailover)
+        if (chain.isEmpty()) {
+            log("No AI model configured. Add one in Models tab.", LogKind.ERROR)
+            onSpeakEvent?.invoke("पहले मॉडल एपीआई जोड़ें।")
             return
         }
-        val apiKey = providerRepo.getApiKey(profile.id)
 
-        runJob?.cancel()
-        pendingGate.cancel()
-        steeringNote = ""
+        val existingLogs = if (resumeLogs) _uiState.value.logs else emptyList()
+        cancelActive()
+        val startMs = System.currentTimeMillis()
+        val mode = _uiState.value.mode
+        val maxSteps = _uiState.value.maxSteps
 
         _uiState.update {
             it.copy(
                 isRunning = true,
+                isPaused = false,
+                isReplay = false,
                 currentStep = 0,
-                statusText = "Starting with ${profile.modelId}...",
+                maxSteps = maxSteps,
+                statusText = "Starting with ${chain.first().first.modelId}...",
                 pausedReason = "",
+                activeModelLabel = chain.first().first.modelId,
                 pendingConfirmation = null,
+                pendingQuestion = null,
                 lastGoal = cleanGoal,
-                logs = emptyList()
+                lastRunSucceeded = false,
+                lastRecordedSteps = emptyList(),
+                logs = existingLogs
             )
         }
 
-        log("▶ Goal: $cleanGoal", LogKind.ACTION)
-        log("🤖 Model: ${profile.name} (${profile.modelId}) · Mode: ${_uiState.value.mode.shortLabel}", LogKind.INFO)
+        log("Goal: $cleanGoal", LogKind.ACTION, mode.shortLabel)
 
         runJob = scope.launch {
             val history = mutableListOf<String>()
+            val recorded = mutableListOf<RoutineStep>()
             val recentSignatures = ArrayDeque<String>()
-            val maxSteps = _uiState.value.maxSteps
-            val mode = _uiState.value.mode
+            var lastSnapshot: ScreenSnapshot? = null
+            var lastDiffPct = 100
+            var usedModel = chain.first().first.modelId
 
             try {
                 for (step in 1..maxSteps) {
+                    awaitIfPaused()
+
                     _uiState.update {
-                        it.copy(currentStep = step, statusText = "Step $step/$maxSteps · Observing screen...")
+                        it.copy(currentStep = step, statusText = "Step $step/$maxSteps · Reading screen...")
                     }
 
                     val snap = service.snapshot()
@@ -135,13 +298,22 @@ class AgentLoop(
                         return@launch
                     }
 
-                    // Loop detection (stuck screen warning)
+                    if (lastSnapshot != null) {
+                        lastDiffPct = (snap.diffRatio(lastSnapshot) * 100).toInt()
+                    }
+                    lastSnapshot = snap
+
                     recentSignatures.addLast(snap.signature)
                     if (recentSignatures.size > 4) recentSignatures.removeFirst()
                     val stuckWarning = recentSignatures.size >= 3 &&
                         recentSignatures.takeLast(3).distinct().size == 1
 
-                    val useVision = _uiState.value.useVisionSoM && profile.supportsVision
+                    val useVision = when (_uiState.value.visionMode) {
+                        VisionMode.OFF -> false
+                        VisionMode.ALWAYS -> true
+                        VisionMode.AUTO -> step == 1 || snap.hasUnlabeledControls || stuckWarning
+                    }
+
                     val screenshotB64 = if (useVision) {
                         ScreenCapture.captureBase64Jpeg(service, snap.nodes, drawSetOfMark = true)
                     } else null
@@ -153,162 +325,317 @@ class AgentLoop(
                         maxSteps = maxSteps,
                         mode = mode,
                         snap = snap,
+                        lastDiffPct = lastDiffPct,
+                        hasScreenshot = screenshotB64 != null,
                         history = history,
                         stuckWarning = stuckWarning,
                         steering = pendingSteer
                     )
 
-                    _uiState.update { it.copy(statusText = "Step $step/$maxSteps · Thinking...") }
+                    _uiState.update {
+                        it.copy(
+                            statusText = if (screenshotB64 != null) "Step $step/$maxSteps · Vision thinking..."
+                            else "Step $step/$maxSteps · Thinking..."
+                        )
+                    }
 
-                    val result = llmClient.generate(
-                        profile = profile,
-                        apiKey = apiKey,
-                        systemPrompt = SYSTEM_PROMPT,
-                        userPrompt = userPrompt,
-                        imageBase64Jpeg = screenshotB64
-                    )
+                    // Call LLM with automatic failover chain
+                    val activeChain = providerRepo.getFailoverChain(_uiState.value.autoFailover)
+                    var rawReply: String? = null
+                    var lastErr = "No provider available"
+                    var latencyMs = 0L
 
-                    val resp = result.getOrElse { err ->
-                        log("API Error: ${err.message}", LogKind.ERROR)
-                        onSpeakEvent?.invoke("API error occurred.")
-                        stop("API error")
+                    for ((idx, pair) in activeChain.withIndex()) {
+                        val (profile, key) = pair
+                        val imgForModel = if (profile.supportsVision) screenshotB64 else null
+                        val res = llmClient.generate(
+                            profile = profile,
+                            apiKey = key,
+                            systemPrompt = SYSTEM_PROMPT,
+                            userPrompt = userPrompt,
+                            imageBase64Jpeg = imgForModel
+                        )
+                        if (res.isSuccess) {
+                            val r = res.getOrThrow()
+                            rawReply = r.text
+                            latencyMs = r.latencyMs
+                            usedModel = r.modelUsed
+                            providerRepo.recordCallResult(profile.id, r.latencyMs, "")
+                            _uiState.update { it.copy(activeModelLabel = r.modelUsed) }
+                            if (idx > 0) {
+                                log("Auto-failover → ${profile.name} (${r.modelUsed})", LogKind.SAFETY, "BACKUP")
+                            }
+                            break
+                        } else {
+                            lastErr = res.exceptionOrNull()?.message ?: "API error"
+                            providerRepo.recordCallResult(profile.id, 0L, lastErr)
+                            if (idx < activeChain.lastIndex) {
+                                log("${profile.name} failed (${lastErr.take(60)}) — trying backup...", LogKind.SAFETY, "RETRY")
+                            }
+                        }
+                    }
+
+                    if (rawReply == null) {
+                        log("All models failed: $lastErr", LogKind.ERROR, "API")
+                        onSpeakEvent?.invoke("एपीआई से कनेक्ट नहीं हो पाया।")
+                        finishRun(cleanGoal, "API error: $lastErr", false, mode.shortLabel, usedModel, step, startMs, recorded)
                         return@launch
                     }
 
-                    val action = parseAction(resp.text)
-                    if (action == null) {
-                        log("Unparseable model output: ${resp.text.take(160)}", LogKind.ERROR)
-                        history.add("Step $step: INVALID_JSON (${resp.text.take(60)})")
+                    val batch = parseActionBatch(rawReply)
+                    if (batch.isEmpty()) {
+                        log("Unparseable output: ${rawReply.take(140)}", LogKind.ERROR)
+                        history.add("Step $step: INVALID_JSON")
                         continue
                     }
 
-                    if (action.thought.isNotBlank()) {
-                        log("Step $step (${resp.latencyMs}ms): ${action.thought}", LogKind.INFO)
+                    val firstThought = batch.first().thought
+                    if (firstThought.isNotBlank()) {
+                        log(firstThought, LogKind.INFO, "${latencyMs}ms${if (screenshotB64 != null) "·SoM" else ""}")
                     }
 
-                    if (action.action == "done") {
-                        val summary = action.text.ifBlank { action.thought.ifBlank { "Task completed." } }
-                        log("✅ Done: $summary", LogKind.DONE)
-                        onSpeakEvent?.invoke(summary)
-                        _uiState.update { it.copy(isRunning = false, statusText = "Done") }
-                        return@launch
-                    }
-
-                    if (action.action == "fail") {
-                        val reason = action.text.ifBlank { "Model reported task cannot proceed." }
-                        log("⚠ Stopped: $reason", LogKind.ERROR)
-                        _uiState.update { it.copy(isRunning = false, statusText = reason) }
-                        return@launch
-                    }
-
-                    // Show Mode (Skydive Tutor): highlight ONLY — zero real clicks!
-                    if (mode == AgentMode.SHOW) {
-                        val target = action.nodeId?.let { snap.nodeById(it) }
-                        val hx = target?.bounds?.centerX()?.toFloat() ?: action.x
-                        val hy = target?.bounds?.centerY()?.toFloat() ?: action.y
-                        if (hx != null && hy != null) {
-                            val label = action.text.ifBlank { target?.label ?: "Tap here" }
-                            FloatingBubbleService.instance?.showTapHighlight(
-                                x = hx,
-                                y = hy,
-                                label = label,
-                                isShowMode = true,
-                                durationMs = 2600L
-                            )
-                            log("👁 Show Guide: highlighted \"$label\" at (${hx.toInt()}, ${hy.toInt()})", LogKind.DONE)
-                            onSpeakEvent?.invoke("यहाँ टैप करें: $label")
-                        } else {
-                            val g = action.thought.ifBlank { action.text }
-                            log("👁 Guide: $g", LogKind.DONE)
-                            onSpeakEvent?.invoke(g)
-                        }
-                        _uiState.update { it.copy(isRunning = false, statusText = "Highlighted target (Show mode)") }
-                        return@launch
-                    }
-
-                    // Safety Gate check before ANY action in DO mode
-                    val targetNode = action.nodeId?.let { snap.nodeById(it) }
-                    val targetLabel = targetNode?.label ?: action.app.ifBlank { action.url.ifBlank { action.action } }
-                    val risk = ConfirmPolicyGate.evaluateRisk(action, targetLabel)
-
-                    if (ConfirmPolicyGate.requiresUserApproval(risk)) {
-                        log("🛡 Safety Gate triggered (${risk.label}): waiting for approval...", LogKind.SAFETY)
-                        onSpeakEvent?.invoke("अनुमति चाहिए: ${risk.label}. बोलें हाँ या नहीं।")
-                        _uiState.update {
-                            it.copy(
-                                statusText = "Waiting for confirmation (${risk.label})",
-                                pendingConfirmation = PendingConfirmation(
-                                    actionDescription = "${action.action}: ${action.thought.ifBlank { targetLabel }}",
-                                    targetLabel = targetLabel,
-                                    packageName = snap.packageName,
-                                    risk = risk
-                                )
-                            )
-                        }
-                        val allowed = pendingGate.create().await()
-                        if (!allowed) {
-                            log("🚫 User denied action (${risk.label}). Stopping safely.", LogKind.SAFETY)
-                            stop("Denied by user")
+                    // Execute single action OR multi-action batch!
+                    for ((bIdx, action) in batch.withIndex()) {
+                        awaitIfPaused()
+                        val liveSnap = if (bIdx == 0) snap else service.snapshot()
+                        if (targetAppGuard.isBlocked(liveSnap.packageName)) {
+                            pauseForBlockedApp(liveSnap.packageName)
                             return@launch
                         }
-                        log("✔ User approved action.", LogKind.SAFETY)
+
+                        if (action.action == "done") {
+                            val summary = action.text.ifBlank { action.thought.ifBlank { "Task completed." } }
+                            log(summary, LogKind.DONE, "DONE")
+                            onSpeakEvent?.invoke(summary)
+                            finishRun(cleanGoal, summary, true, mode.shortLabel, usedModel, step, startMs, recorded)
+                            return@launch
+                        }
+
+                        if (action.action == "fail") {
+                            val reason = action.text.ifBlank { "Cannot proceed." }
+                            log(reason, LogKind.ERROR, "STOP")
+                            onSpeakEvent?.invoke(reason)
+                            finishRun(cleanGoal, reason, false, mode.shortLabel, usedModel, step, startMs, recorded)
+                            return@launch
+                        }
+
+                        if (action.action == "ask_user") {
+                            val q = action.text.ifBlank { action.thought.ifBlank { "How should I proceed?" } }
+                            val opts = action.message.split("|").map { it.trim() }.filter { it.isNotEmpty() }.take(4)
+                            log("Question: $q", LogKind.SAFETY, "ASK")
+                            onSpeakEvent?.invoke(q)
+                            _uiState.update {
+                                it.copy(
+                                    statusText = "Waiting for your answer...",
+                                    pendingQuestion = PendingQuestion(q, opts)
+                                )
+                            }
+                            val answer = pendingQuestion.create().await()
+                            log("You answered: $answer", LogKind.ACTION, "USER")
+                            history.add("Step $step: ASKED \"$q\" -> USER_SAID \"$answer\"")
+                            break
+                        }
+
+                        // SHOW Mode (Skydive Tutor): highlight ONLY — zero clicks!
+                        if (mode == AgentMode.SHOW) {
+                            val target = action.nodeId?.let { liveSnap.nodeById(it) }
+                            val hx = target?.bounds?.centerX()?.toFloat() ?: action.x
+                            val hy = target?.bounds?.centerY()?.toFloat() ?: action.y
+                            if (hx != null && hy != null) {
+                                val label = action.text.ifBlank { target?.label ?: "Tap here" }
+                                FloatingBubbleService.instance?.showTapHighlight(
+                                    x = hx,
+                                    y = hy,
+                                    label = label,
+                                    isShowMode = true,
+                                    durationMs = 2800L
+                                )
+                                log("Highlighted \"$label\"", LogKind.DONE, "SHOW")
+                                onSpeakEvent?.invoke("यहाँ टैप करें: $label")
+                            } else {
+                                val guide = action.thought.ifBlank { action.text }
+                                log(guide, LogKind.DONE, "SHOW")
+                                onSpeakEvent?.invoke(guide)
+                            }
+                            finishRun(cleanGoal, "Highlighted target", true, mode.shortLabel, usedModel, step, startMs, emptyList())
+                            return@launch
+                        }
+
+                        // Safety Gate check before EVERY action in DO mode
+                        val targetNode = action.nodeId?.let { liveSnap.nodeById(it) }
+                        val targetLabel = targetNode?.label
+                            ?: action.app.ifBlank { action.url.ifBlank { action.number.ifBlank { action.action } } }
+                        val risk = ConfirmPolicyGate.evaluateRisk(action, targetLabel)
+
+                        if (ConfirmPolicyGate.requiresUserApproval(risk)) {
+                            val allowed = requestApproval(action, targetLabel, liveSnap.packageName, risk)
+                            if (!allowed) {
+                                log("Denied by user (${risk.label}). Stopping safely.", LogKind.SAFETY, "DENY")
+                                finishRun(cleanGoal, "Denied by user", false, mode.shortLabel, usedModel, step, startMs, recorded)
+                                return@launch
+                            }
+                            log("Approved by user", LogKind.SAFETY, "OK")
+                        }
+
+                        val beforeMs = System.currentTimeMillis()
+                        val outcome = executeAction(service, liveSnap, action)
+                        val stepBadge = if (batch.size > 1) "BATCH ${bIdx + 1}/${batch.size}" else "STEP $step"
+                        log(outcome, LogKind.ACTION, stepBadge)
+
+                        // Record clean step for zero-token Macro Replay
+                        recorded += RoutineStep(
+                            action = action.action,
+                            app = action.app,
+                            url = action.url,
+                            targetLabel = targetNode?.label.orEmpty(),
+                            text = action.text,
+                            direction = action.direction,
+                            hour = action.hour,
+                            minute = action.minute,
+                            seconds = action.seconds,
+                            message = action.message,
+                            pressEnter = action.pressEnter,
+                            normX = targetNode?.let { it.bounds.centerX().toFloat() / liveSnap.screenWidth.coerceAtLeast(1) }
+                                ?: action.x?.let { it / liveSnap.screenWidth.coerceAtLeast(1) },
+                            normY = targetNode?.let { it.bounds.centerY().toFloat() / liveSnap.screenHeight.coerceAtLeast(1) }
+                                ?: action.y?.let { it / liveSnap.screenHeight.coerceAtLeast(1) }
+                        )
+
+                        service.awaitUiSettle(beforeMs, maxWaitMs = if (batch.size > 1 && bIdx < batch.lastIndex) 750L else 1500L)
+
+                        val afterSnap = service.snapshot()
+                        val diff = (afterSnap.diffRatio(liveSnap) * 100).toInt()
+                        val diffTag = if (diff >= 12) "CHANGED(${diff}%)" else "NO_CHANGE"
+                        history.add("Step $step: ${action.action}($targetLabel) -> $outcome [$diffTag]")
+
+                        // If a batched action opened a different app/screen unexpectedly, stop batch and re-plan!
+                        if (bIdx < batch.lastIndex && afterSnap.packageName != liveSnap.packageName && action.action != "type") {
+                            break
+                        }
                     }
-
-                    // Execute action + visual tap highlight
-                    val beforeMs = System.currentTimeMillis()
-                    val outcome = executeAction(service, snap, action)
-                    log("⚡ $outcome", LogKind.ACTION)
-                    history.add("Step $step: ${action.action}($targetLabel) -> $outcome")
-
-                    // Event-driven UI settle (Skydive-style reactivity instead of fixed 2s sleep)
-                    service.awaitUiSettle(beforeMs, maxWaitMs = 1500L)
-                    delay(180L)
                 }
 
-                log("Reached max steps ($maxSteps). Stopping safely.", LogKind.SAFETY)
-                _uiState.update { it.copy(isRunning = false, statusText = "Max steps reached") }
+                log("Reached max steps ($maxSteps).", LogKind.SAFETY, "LIMIT")
+                onSpeakEvent?.invoke("मैक्सिमम स्टेप्स पूरे हो गए।")
+                finishRun(cleanGoal, "Max steps reached", false, mode.shortLabel, usedModel, maxSteps, startMs, recorded)
             } catch (_: CancellationException) {
-                // Clean cancellation
+                // Clean cancel
             } catch (e: Exception) {
                 log("Unexpected error: ${e.message}", LogKind.ERROR)
-                _uiState.update { it.copy(isRunning = false, statusText = "Error: ${e.message}") }
+                finishRun(cleanGoal, "Error: ${e.message}", false, mode.shortLabel, usedModel, _uiState.value.currentStep, startMs, recorded)
             }
         }
     }
 
     fun stop(reason: String = "Stopped by user") {
-        runJob?.cancel()
-        runJob = null
-        pendingGate.cancel()
+        cancelActive()
         _uiState.update {
             it.copy(
                 isRunning = false,
+                isPaused = false,
+                isReplay = false,
                 statusText = reason,
-                pendingConfirmation = null
+                pendingConfirmation = null,
+                pendingQuestion = null
             )
         }
-        log("⏹ $reason", LogKind.SAFETY)
+        log(reason, LogKind.SAFETY, "STOP")
     }
 
     fun pauseForBlockedApp(pkg: String) {
         if (!_uiState.value.isRunning) return
-        runJob?.cancel()
-        runJob = null
-        pendingGate.cancel()
+        cancelActive()
         _uiState.update {
             it.copy(
                 isRunning = false,
+                isPaused = false,
+                isReplay = false,
                 pausedReason = "Blocked sensitive app: $pkg",
                 statusText = "Paused (TargetAppGuard)",
-                pendingConfirmation = null
+                pendingConfirmation = null,
+                pendingQuestion = null
             )
         }
-        log("🛡 TargetAppGuard PAUSED automation on blocked app: $pkg", LogKind.SAFETY)
+        log("TargetAppGuard paused on $pkg", LogKind.SAFETY, "GUARD")
         onSpeakEvent?.invoke("सुरक्षा के लिए रुक गया हूँ।")
     }
 
     fun clearLogs() {
-        _uiState.update { it.copy(logs = emptyList(), pausedReason = "") }
+        _uiState.update { it.copy(logs = emptyList(), pausedReason = "", lastRunSucceeded = false) }
+    }
+
+    private fun cancelActive() {
+        runJob?.cancel()
+        runJob = null
+        pauseFlag = false
+        steeringNote = ""
+        pendingConfirm.cancel()
+        pendingQuestion.cancel()
+    }
+
+    private suspend fun awaitIfPaused() {
+        while (pauseFlag) {
+            delay(200L)
+        }
+    }
+
+    private suspend fun requestApproval(
+        action: AgentAction,
+        targetLabel: String,
+        pkg: String,
+        risk: RiskLevel
+    ): Boolean {
+        log("Approval needed (${risk.label})", LogKind.SAFETY, "GATE")
+        onSpeakEvent?.invoke("अनुमति चाहिए: ${risk.label}. बोलें हाँ या नहीं।")
+        _uiState.update {
+            it.copy(
+                statusText = "Approval needed (${risk.label})",
+                pendingConfirmation = PendingConfirmation(
+                    actionDescription = action.thought.ifBlank { "${action.action}: $targetLabel" },
+                    targetLabel = targetLabel,
+                    packageName = pkg,
+                    risk = risk
+                )
+            )
+        }
+        return pendingConfirm.create().await()
+    }
+
+    private fun finishRun(
+        goal: String,
+        status: String,
+        success: Boolean,
+        mode: String,
+        modelUsed: String,
+        stepsCount: Int,
+        startMs: Long,
+        recorded: List<RoutineStep>
+    ) {
+        val duration = System.currentTimeMillis() - startMs
+        routineStore.addHistory(
+            TaskHistoryEntry(
+                goal = goal,
+                status = status,
+                success = success,
+                mode = mode,
+                modelUsed = modelUsed,
+                stepsCount = stepsCount,
+                durationMs = duration,
+                recordedSteps = if (success) recorded else emptyList()
+            )
+        )
+        _uiState.update {
+            it.copy(
+                isRunning = false,
+                isPaused = false,
+                isReplay = false,
+                statusText = status,
+                lastRunSucceeded = success,
+                lastRecordedSteps = if (success) recorded else emptyList(),
+                pendingConfirmation = null,
+                pendingQuestion = null
+            )
+        }
     }
 
     private suspend fun executeAction(
@@ -321,57 +648,76 @@ class AgentLoop(
             "open_app" -> IntentActions.openApp(appContext, action.app.ifBlank { action.text })
             "open_url" -> IntentActions.openUrl(appContext, action.url.ifBlank { action.text })
             "open_settings" -> IntentActions.openSettings(appContext)
+            "open_wifi_settings" -> IntentActions.openWifiSettings(appContext)
+            "open_bluetooth_settings" -> IntentActions.openBluetoothSettings(appContext)
             "set_alarm" -> IntentActions.setAlarm(
                 appContext,
                 action.hour ?: 7,
                 action.minute ?: 0,
                 action.message.ifBlank { action.text }
             )
+            "set_timer" -> IntentActions.setTimer(
+                appContext,
+                action.seconds ?: 60,
+                action.message.ifBlank { action.text }
+            )
+            "dial_number" -> IntentActions.dialNumber(appContext, action.number.ifBlank { action.text })
+            "share_text" -> IntentActions.shareText(appContext, action.text)
+            "copy_text" -> IntentActions.copyToClipboard(appContext, action.text)
             "tap_node" -> {
                 val node = action.nodeId?.let { snap.nodeById(it) }
                     ?: return "Node #${action.nodeId} not found"
                 val x = node.bounds.centerX().toFloat()
                 val y = node.bounds.centerY().toFloat()
                 bubble?.showTapHighlight(x, y, node.label, isShowMode = false)
-                delay(140L)
-                val ok = GestureController.tap(service, x, y)
-                if (ok) "Tapped [${node.id}] \"${node.label}\"" else "Tap failed"
+                delay(110L)
+                val ok = GestureController.clickNodeOrGesture(service, node)
+                if (ok) "Tapped \"${node.label}\"" else "Tap failed on \"${node.label}\""
             }
             "tap_xy" -> {
                 val x = action.x ?: return "Missing x"
                 val y = action.y ?: return "Missing y"
                 bubble?.showTapHighlight(x, y, "Tap", isShowMode = false)
-                delay(140L)
-                val ok = GestureController.tap(service, x, y)
-                if (ok) "Tapped (${x.toInt()}, ${y.toInt()})" else "Tap failed"
+                delay(110L)
+                if (GestureController.tap(service, x, y)) "Tapped (${x.toInt()}, ${y.toInt()})" else "Tap failed"
+            }
+            "double_tap" -> {
+                val node = action.nodeId?.let { snap.nodeById(it) }
+                val x = node?.bounds?.centerX()?.toFloat() ?: action.x ?: return "Missing target"
+                val y = node?.bounds?.centerY()?.toFloat() ?: action.y ?: return "Missing target"
+                bubble?.showTapHighlight(x, y, "2× Tap", isShowMode = false)
+                if (GestureController.doubleTap(service, x, y)) "Double-tapped" else "Double-tap failed"
             }
             "long_press" -> {
                 val node = action.nodeId?.let { snap.nodeById(it) }
                 val x = node?.bounds?.centerX()?.toFloat() ?: action.x ?: return "Missing target"
                 val y = node?.bounds?.centerY()?.toFloat() ?: action.y ?: return "Missing target"
                 bubble?.showTapHighlight(x, y, "Hold", isShowMode = false)
-                val ok = GestureController.longPress(service, x, y)
-                if (ok) "Long-pressed (${x.toInt()}, ${y.toInt()})" else "Long-press failed"
+                if (GestureController.longPress(service, x, y)) "Long-pressed" else "Long-press failed"
+            }
+            "swipe" -> {
+                val x1 = action.x ?: (snap.screenWidth * 0.5f)
+                val y1 = action.y ?: (snap.screenHeight * 0.75f)
+                val x2 = action.x2 ?: (snap.screenWidth * 0.5f)
+                val y2 = action.y2 ?: (snap.screenHeight * 0.25f)
+                if (GestureController.swipe(service, x1, y1, x2, y2)) "Swiped" else "Swipe failed"
             }
             "type" -> {
-                if (action.nodeId != null) {
-                    val node = snap.nodeById(action.nodeId)
-                    if (node != null) {
-                        GestureController.tap(service, node.bounds.centerX().toFloat(), node.bounds.centerY().toFloat())
-                        delay(180L)
-                    }
+                val node = action.nodeId?.let { snap.nodeById(it) }
+                val ok = GestureController.setTextOnNodeOrFocused(service, node, action.text, action.pressEnter)
+                if (ok) {
+                    "Typed \"${action.text.take(36)}\"${if (action.pressEnter) " + Enter" else ""}"
+                } else {
+                    "No editable field found"
                 }
-                val ok = GestureController.setTextOnFocused(service, action.text)
-                if (ok) "Typed \"${action.text.take(40)}\"" else "Could not find editable input"
             }
-            "scroll" -> {
-                val ok = GestureController.scroll(service, action.direction)
-                if (ok) "Scrolled ${action.direction}" else "Scroll failed"
-            }
+            "press_enter" -> if (GestureController.pressEnterOnFocused(service)) "Pressed Enter" else "Enter unavailable"
+            "scroll" -> if (GestureController.scroll(service, action.direction)) "Scrolled ${action.direction}" else "Scroll failed"
             "back" -> if (GestureController.globalBack(service)) "Pressed Back" else "Back failed"
             "home" -> if (GestureController.globalHome(service)) "Pressed Home" else "Home failed"
             "recents" -> if (GestureController.globalRecents(service)) "Opened Recents" else "Recents failed"
             "notifications" -> if (GestureController.globalNotifications(service)) "Opened Notifications" else "Failed"
+            "quick_settings" -> if (GestureController.globalQuickSettings(service)) "Opened Quick Settings" else "Failed"
             "wait" -> {
                 delay(900L)
                 "Waited briefly"
@@ -386,28 +732,26 @@ class AgentLoop(
         maxSteps: Int,
         mode: AgentMode,
         snap: ScreenSnapshot,
+        lastDiffPct: Int,
+        hasScreenshot: Boolean,
         history: List<String>,
         stuckWarning: Boolean,
         steering: String
     ): String = buildString {
         appendLine("USER GOAL: $goal")
-        appendLine("MODE: ${mode.name} (${if (mode == AgentMode.SHOW) "Highlight only, pick the single element user should tap" else "Execute next best step"})")
-        appendLine("STEP: $step / $maxSteps")
-        if (steering.isNotBlank()) {
-            appendLine("URGENT USER STEERING (follow this now): $steering")
-        }
-        if (stuckWarning) {
-            appendLine("WARNING: Screen did not change for the last 3 steps. Try scrolling, pressing back, or a different element.")
-        }
+        appendLine("MODE: ${mode.name} | STEP: $step/$maxSteps | SCREENSHOT: ${if (hasScreenshot) "ATTACHED(SoM)" else "TEXT_ONLY"}")
+        if (step > 1) appendLine("LAST_SCREEN_CHANGE: ${lastDiffPct}%")
+        if (steering.isNotBlank()) appendLine("URGENT USER STEERING: $steering")
+        if (stuckWarning) appendLine("WARNING: Screen unchanged for 3 steps. Try scroll, back, or a different control.")
         if (history.isNotEmpty()) {
-            appendLine("RECENT HISTORY:")
+            appendLine("RECENT RECEIPTS:")
             history.takeLast(6).forEach { appendLine("- $it") }
         }
         appendLine("CURRENT SCREEN:")
         appendLine(snap.treeText)
     }
 
-    private fun parseAction(raw: String): AgentAction? {
+    private fun parseActionBatch(raw: String): List<AgentAction> {
         val cleaned = raw.trim()
             .removePrefix("```json")
             .removePrefix("```")
@@ -415,63 +759,91 @@ class AgentLoop(
             .trim()
         val start = cleaned.indexOf('{')
         val end = cleaned.lastIndexOf('}')
-        if (start < 0 || end <= start) return null
+        if (start < 0 || end <= start) return emptyList()
         return runCatching {
-            val o = JSONObject(cleaned.substring(start, end + 1))
-            val riskStr = o.optString("risk", "SAFE").uppercase()
-            val risk = runCatching { RiskLevel.valueOf(riskStr) }.getOrDefault(RiskLevel.SAFE)
-            AgentAction(
-                action = o.optString("action", "fail").lowercase(),
-                thought = o.optString("thought", ""),
-                nodeId = if (o.has("node_id") && !o.isNull("node_id")) o.optInt("node_id") else null,
-                x = if (o.has("x") && !o.isNull("x")) o.optDouble("x").toFloat() else null,
-                y = if (o.has("y") && !o.isNull("y")) o.optDouble("y").toFloat() else null,
-                text = o.optString("text", ""),
-                direction = o.optString("direction", "down"),
-                app = o.optString("app", ""),
-                url = o.optString("url", ""),
-                hour = if (o.has("hour") && !o.isNull("hour")) o.optInt("hour") else null,
-                minute = if (o.has("minute") && !o.isNull("minute")) o.optInt("minute") else null,
-                message = o.optString("message", ""),
-                risk = risk
-            )
-        }.getOrNull()
+            val root = JSONObject(cleaned.substring(start, end + 1))
+            val topThought = root.optString("thought", "")
+            val arr: JSONArray? = root.optJSONArray("actions")
+            if (arr != null && arr.length() > 0) {
+                buildList {
+                    for (i in 0 until minOf(arr.length(), 4)) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        add(parseSingleAction(obj, topThought))
+                    }
+                }
+            } else {
+                listOf(parseSingleAction(root, topThought))
+            }
+        }.getOrDefault(emptyList())
     }
 
-    private fun log(message: String, kind: LogKind) {
-        val entry = LogEntry(timeFmt.format(Date()), message, kind)
+    private fun parseSingleAction(o: JSONObject, fallbackThought: String): AgentAction {
+        val riskStr = o.optString("risk", "SAFE").uppercase()
+        val risk = runCatching { RiskLevel.valueOf(riskStr) }.getOrDefault(RiskLevel.SAFE)
+        return AgentAction(
+            action = o.optString("action", "fail").lowercase(),
+            thought = o.optString("thought", fallbackThought),
+            nodeId = if (o.has("node_id") && !o.isNull("node_id")) o.optInt("node_id") else null,
+            x = if (o.has("x") && !o.isNull("x")) o.optDouble("x").toFloat() else null,
+            y = if (o.has("y") && !o.isNull("y")) o.optDouble("y").toFloat() else null,
+            x2 = if (o.has("x2") && !o.isNull("x2")) o.optDouble("x2").toFloat() else null,
+            y2 = if (o.has("y2") && !o.isNull("y2")) o.optDouble("y2").toFloat() else null,
+            text = o.optString("text", ""),
+            direction = o.optString("direction", "down"),
+            app = o.optString("app", ""),
+            url = o.optString("url", ""),
+            number = o.optString("number", ""),
+            hour = if (o.has("hour") && !o.isNull("hour")) o.optInt("hour") else null,
+            minute = if (o.has("minute") && !o.isNull("minute")) o.optInt("minute") else null,
+            seconds = if (o.has("seconds") && !o.isNull("seconds")) o.optInt("seconds") else null,
+            message = o.optString("message", ""),
+            pressEnter = o.optBoolean("press_enter", false),
+            risk = risk
+        )
+    }
+
+    private fun log(message: String, kind: LogKind, badge: String = "") {
+        val entry = LogEntry(timeFmt.format(Date()), message, kind, badge)
         _uiState.update { state ->
-            state.copy(logs = (state.logs + entry).takeLast(120))
+            state.copy(logs = (state.logs + entry).takeLast(140))
         }
     }
 
     companion object {
         private val SYSTEM_PROMPT = """
-You are PhoneAgent, a fast, careful Android automation assistant modeled after real-time desktop agents.
-Respond with ONLY a single valid JSON object. No markdown fences, no extra prose.
+You are PhoneAgent, an ultra-fast, careful Android automation agent.
+Respond with ONLY a single valid JSON object (no markdown fences, no prose).
+Reply in the user's language (Hindi/Hinglish/English) inside "thought" and "done"/"ask_user" text.
 
-Available actions:
-- {"thought":"...","action":"open_app","app":"YouTube","risk":"SAFE"}
-- {"thought":"...","action":"open_url","url":"https://...","risk":"SAFE"}
-- {"thought":"...","action":"set_alarm","hour":7,"minute":30,"message":"Wake up","risk":"SAFE"}
-- {"thought":"...","action":"open_settings","risk":"SAFE"}
-- {"thought":"...","action":"tap_node","node_id":5,"risk":"SAFE"}
-- {"thought":"...","action":"tap_xy","x":540,"y":1200,"risk":"SAFE"}
-- {"thought":"...","action":"long_press","node_id":5,"risk":"SAFE"}
-- {"thought":"...","action":"type","node_id":3,"text":"query","risk":"SAFE"}
-- {"thought":"...","action":"scroll","direction":"down|up|left|right","risk":"SAFE"}
-- {"thought":"...","action":"back","risk":"SAFE"}
-- {"thought":"...","action":"home","risk":"SAFE"}
-- {"thought":"...","action":"wait","risk":"SAFE"}
-- {"thought":"...","action":"done","text":"short result summary","risk":"SAFE"}
-- {"thought":"...","action":"fail","text":"why blocked","risk":"SAFE"}
+Single action OR up to 3 fast chained actions using {"thought":"...","actions":[...]}.
+
+Actions:
+- open_app: {"action":"open_app","app":"YouTube","risk":"SAFE"}
+- open_url: {"action":"open_url","url":"https://...","risk":"SAFE"}
+- open_settings / open_wifi_settings / open_bluetooth_settings
+- set_alarm: {"action":"set_alarm","hour":7,"minute":30,"message":"Wake up","risk":"SAFE"}
+- set_timer: {"action":"set_timer","seconds":300,"message":"Tea","risk":"SAFE"}
+- dial_number: {"action":"dial_number","number":"+91...","risk":"EXTERNAL_SEND"}
+- share_text: {"action":"share_text","text":"...","risk":"EXTERNAL_SEND"}
+- copy_text: {"action":"copy_text","text":"...","risk":"SAFE"}
+- tap_node: {"action":"tap_node","node_id":5,"risk":"SAFE"}
+- tap_xy: {"action":"tap_xy","x":540,"y":1200,"risk":"SAFE"}
+- double_tap / long_press: {"action":"double_tap","node_id":5,"risk":"SAFE"}
+- type: {"action":"type","node_id":3,"text":"query","press_enter":true,"risk":"SAFE"}
+- press_enter: {"action":"press_enter","risk":"SAFE"}
+- scroll: {"action":"scroll","direction":"down|up|left|right","risk":"SAFE"}
+- swipe: {"action":"swipe","x":540,"y":1800,"x2":540,"y2":600,"risk":"SAFE"}
+- back / home / recents / notifications / quick_settings / wait
+- ask_user: {"action":"ask_user","text":"Which option?","message":"Opt1|Opt2","risk":"SAFE"}
+- done: {"action":"done","text":"short result summary","risk":"SAFE"}
+- fail: {"action":"fail","text":"why blocked","risk":"SAFE"}
 
 Rules:
-1. Prefer fast intents (open_app, set_alarm, open_settings) over manual menu navigation.
-2. Prefer tap_node using the indexed [ID] from CURRENT SCREEN (and numbered boxes if screenshot is attached).
-3. Always declare accurate risk: MONEY, DELETE, EXTERNAL_SEND, SECURITY, or SAFE.
-4. In SHOW mode, pick the single tap_node that answers the user's question ("where is ...?").
-5. Never interact with banking, UPI, password, or OTP screens.
+1. Prefer native intents (open_app, open_wifi_settings, set_alarm, set_timer) over manual menu clicks.
+2. Chain safe consecutive steps (e.g. tap search box + type with press_enter:true) via "actions" array.
+3. Always use honest risk: MONEY, DELETE, EXTERNAL_SEND, SECURITY, or SAFE.
+4. In SHOW mode, return ONE tap_node that answers the user's question.
+5. Never interact with [HIDDEN_PASSWORD] fields, UPI, banking, or OTP screens.
 """.trimIndent()
     }
 }

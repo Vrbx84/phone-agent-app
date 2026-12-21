@@ -4,6 +4,7 @@ import android.app.Application
 import android.provider.Settings
 import com.alam.phoneagent.accessibility.TargetAppGuard
 import com.alam.phoneagent.agent.AgentLoop
+import com.alam.phoneagent.agent.RoutineStore
 import com.alam.phoneagent.llm.ProviderRepository
 import com.alam.phoneagent.llm.UniversalLlmClient
 import com.alam.phoneagent.overlay.FloatingBubbleService
@@ -24,6 +25,9 @@ class PhoneAgentApp : Application() {
     lateinit var targetAppGuard: TargetAppGuard
         private set
 
+    lateinit var routineStore: RoutineStore
+        private set
+
     lateinit var agentLoop: AgentLoop
         private set
 
@@ -36,44 +40,45 @@ class PhoneAgentApp : Application() {
         providerRepository = ProviderRepository(this, secureKeyStore)
         llmClient = UniversalLlmClient()
         targetAppGuard = TargetAppGuard(this)
-        agentLoop = AgentLoop(this, providerRepository, llmClient, targetAppGuard)
+        routineStore = RoutineStore(this)
+        agentLoop = AgentLoop(this, providerRepository, llmClient, targetAppGuard, routineStore)
         voiceController = VoiceController(this) { transcript ->
             handleVoiceCommand(transcript)
         }
-        // Wire TTS voice callbacks for completion, safety gates & errors
         agentLoop.onSpeakEvent = { message ->
             voiceController.speak(message)
         }
     }
 
-    /**
-     * Routes hands-free voice transcripts intelligently:
-     * - "stop" / "ruko" / "band karo" -> immediate kill switch
-     * - Pending Safety Gate: "allow"/"haan" or "deny"/"nahi"
-     * - Running task -> mid-task live steering
-     * - Idle -> starts the new task (and opens floating bubble if granted)
-     */
     fun handleVoiceCommand(rawTranscript: String) {
         val clean = rawTranscript.trim()
         if (clean.isEmpty()) return
         val low = clean.lowercase()
 
-        // 1. Instant Stop commands (English + Hindi/Hinglish)
-        val isStop = STOP_WORDS.any { low == it || low.startsWith("$it ") }
-        if (isStop) {
-            if (agentLoop.uiState.value.isRunning) {
-                agentLoop.stop("Stopped by voice command")
-            }
-            if (voiceController.state.value.liveSessionActive) {
-                voiceController.stopAll()
-            }
+        // 1. Instant Stop commands
+        if (STOP_WORDS.any { low == it || low.startsWith("$it ") }) {
+            if (agentLoop.uiState.value.isRunning) agentLoop.stop("Stopped by voice command")
+            if (voiceController.state.value.liveSessionActive) voiceController.stopAll()
             voiceController.speak("रुक गया।")
             return
         }
 
-        // 2. Hands-free Safety Gate approval / denial
-        val pending = agentLoop.uiState.value.pendingConfirmation
-        if (pending != null) {
+        // 2. Pause / Resume commands
+        if (agentLoop.uiState.value.isRunning) {
+            if (PAUSE_WORDS.any { low == it } && !agentLoop.uiState.value.isPaused) {
+                agentLoop.togglePause()
+                voiceController.speak("पॉज़ कर दिया।")
+                return
+            }
+            if (RESUME_WORDS.any { low == it } && agentLoop.uiState.value.isPaused) {
+                agentLoop.togglePause()
+                voiceController.speak("फिर शुरू कर दिया।")
+                return
+            }
+        }
+
+        // 3. Hands-free Safety Gate approval
+        if (agentLoop.uiState.value.pendingConfirmation != null) {
             when {
                 ALLOW_WORDS.any { low == it || low.contains(it) } -> {
                     agentLoop.approvePending(true)
@@ -88,14 +93,21 @@ class PhoneAgentApp : Application() {
             }
         }
 
-        // 3. Mid-task steering when already running
-        if (agentLoop.uiState.value.isRunning) {
-            agentLoop.steer(clean)
-            voiceController.speak("समझ गया, बदलाव जोड़ दिया।")
+        // 4. Hands-free answer to agent's `ask_user` question
+        if (agentLoop.uiState.value.pendingQuestion != null) {
+            agentLoop.answerQuestion(clean)
+            voiceController.speak("ठीक है।")
             return
         }
 
-        // 4. Otherwise launch a new task
+        // 5. Mid-task live steering
+        if (agentLoop.uiState.value.isRunning) {
+            agentLoop.steer(clean)
+            voiceController.speak("समझ गया।")
+            return
+        }
+
+        // 6. Start a brand-new task
         if (Settings.canDrawOverlays(this) && !FloatingBubbleService.isRunning.value) {
             FloatingBubbleService.start(this)
         }
@@ -108,6 +120,8 @@ class PhoneAgentApp : Application() {
             "ruko", "ruk jao", "band karo", "bas karo",
             "रुको", "रुक जाओ", "बंद करो", "बस करो"
         )
+        private val PAUSE_WORDS = listOf("pause", "hold on", "wait", "पॉज़", "रोको")
+        private val RESUME_WORDS = listOf("resume", "continue", "chalu karo", "आगे बढ़ो", "शुरू")
         private val ALLOW_WORDS = listOf(
             "allow", "approve", "confirm", "yes", "ok", "haan", "han", "kar do", "theek hai",
             "हाँ", "हां", "कर दो", "ठीक है", "अनुमति"

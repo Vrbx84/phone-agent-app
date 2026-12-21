@@ -1,6 +1,7 @@
 package com.alam.phoneagent.overlay
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -24,6 +25,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -41,11 +43,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * Skydive-style sleek floating glass pill overlay:
- * - Glowing state dot (Idle / Listening / Thinking / Guard)
- * - Direct Mic button (Tap or Live toggle right over any app!)
- * - Visual glowing Tap/Show highlight pointer
- * - One-tap red STOP kill-switch
+ * Skydive-grade floating glass pill overlay:
+ * - Smooth spring magnetic edge-snapping when dragged
+ * - Glowing live status dot + compact step counter
+ * - Direct Mic button (Tap = speak, Long-press = toggle Tap ↔ Live)
+ * - Pause/Resume button while running + one-tap red STOP kill-switch
+ * - `setTemporarilyHidden(true)` so screenshots never include our own bubble
+ * - Smooth animated concentric ripple ring for Tap & Show highlights
  */
 class FloatingBubbleService : Service() {
 
@@ -56,6 +60,7 @@ class FloatingBubbleService : Service() {
     private var dotView: View? = null
     private var statusTextView: TextView? = null
     private var micBtnView: TextView? = null
+    private var pauseBtnView: TextView? = null
     private var pointerView: HighlightPointerView? = null
     private var hidePointerRunnable: Runnable? = null
 
@@ -80,34 +85,45 @@ class FloatingBubbleService : Service() {
             }.collect { (agent, voice) ->
                 val shortStatus = when {
                     voice.isListening && voice.partialText.isNotBlank() -> voice.partialText.take(16)
-                    voice.isListening && voice.liveSessionActive -> "LIVE ●"
-                    voice.isListening -> "Listening..."
-                    voice.isSpeaking -> "Speaking..."
-                    agent.isRunning -> "${agent.currentStep}/${agent.maxSteps} · ${agent.mode.shortLabel}"
+                    voice.isListening && voice.liveSessionActive -> "LIVE"
+                    voice.isListening -> "Listening"
+                    voice.isSpeaking -> "Speaking"
+                    agent.isPaused -> "Paused"
+                    agent.isRunning -> "${agent.currentStep}/${agent.maxSteps}"
                     agent.pausedReason.isNotBlank() -> "Guard"
                     else -> "Ready"
                 }
                 statusTextView?.text = shortStatus
 
                 val dotColor = when {
-                    voice.isListening -> Color.rgb(6, 182, 212)   // Cyan
-                    voice.isSpeaking -> Color.rgb(168, 85, 247)   // Violet
-                    agent.isRunning -> Color.rgb(59, 130, 246)    // Blue
-                    agent.pausedReason.isNotBlank() -> Color.rgb(245, 158, 11) // Amber
-                    else -> Color.rgb(16, 185, 129)               // Emerald
+                    voice.isListening -> Color.rgb(6, 182, 212)
+                    voice.isSpeaking -> Color.rgb(168, 85, 247)
+                    agent.isPaused -> Color.rgb(245, 158, 11)
+                    agent.isRunning -> Color.rgb(59, 130, 246)
+                    agent.pausedReason.isNotBlank() -> Color.rgb(245, 158, 11)
+                    else -> Color.rgb(16, 185, 129)
                 }
                 (dotView?.background as? GradientDrawable)?.setColor(dotColor)
 
                 val micActive = voice.isListening || voice.liveSessionActive
                 micBtnView?.text = if (micActive) "●" else "🎙"
                 (micBtnView?.background as? GradientDrawable)?.setColor(
-                    if (micActive) Color.argb(220, 6, 182, 212)
-                    else Color.argb(180, 30, 41, 59)
+                    if (micActive) Color.argb(230, 6, 182, 212)
+                    else Color.argb(190, 30, 41, 59)
                 )
+
+                pauseBtnView?.visibility = if (agent.isRunning) View.VISIBLE else View.GONE
+                pauseBtnView?.text = if (agent.isPaused) "▶" else "⏸"
 
                 val nm = getSystemService(NotificationManager::class.java)
                 nm.notify(NOTIF_ID, buildNotification(agent.statusText.ifBlank { shortStatus }))
             }
+        }
+    }
+
+    fun setTemporarilyHidden(hidden: Boolean) {
+        mainHandler.post {
+            bubbleView?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
         }
     }
 
@@ -117,13 +133,10 @@ class FloatingBubbleService : Service() {
             val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
             var fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            if (hasMic) {
-                fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            }
+            if (hasMic) fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             runCatching {
                 startForeground(NOTIF_ID, notification, fgsType)
             }.onFailure {
-                // Fallback if OS rejects microphone FGS from background launch
                 startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             }
         } else {
@@ -152,7 +165,7 @@ class FloatingBubbleService : Service() {
             hidePointerRunnable?.let { mainHandler.removeCallbacks(it) }
 
             val view = HighlightPointerView(this, label, isShowMode)
-            val size = (176 * resources.displayMetrics.density).toInt()
+            val size = (190 * resources.displayMetrics.density).toInt()
             val params = WindowManager.LayoutParams(
                 size,
                 size,
@@ -170,6 +183,7 @@ class FloatingBubbleService : Service() {
             runCatching {
                 wm.addView(view, params)
                 pointerView = view
+                view.startPulse()
                 val runnable = Runnable {
                     removeViewSafe(pointerView)
                     pointerView = null
@@ -195,16 +209,16 @@ class FloatingBubbleService : Service() {
                 (6 * density).toInt()
             )
             background = GradientDrawable().apply {
-                setColor(Color.argb(232, 9, 13, 24))
+                setColor(Color.argb(236, 7, 11, 22))
                 cornerRadius = 999f
-                setStroke((1.2f * density).toInt(), Color.argb(120, 99, 102, 241))
+                setStroke((1.2f * density).toInt(), Color.argb(110, 56, 189, 248))
             }
         }
 
         val dot = View(this).apply {
-            val s = (9 * density).toInt()
+            val s = (8 * density).toInt()
             layoutParams = LinearLayout.LayoutParams(s, s).apply {
-                rightMargin = (8 * density).toInt()
+                rightMargin = (7 * density).toInt()
             }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -217,9 +231,27 @@ class FloatingBubbleService : Service() {
             text = "Ready"
             setTextColor(Color.WHITE)
             textSize = 11.5f
-            setPadding(0, 0, (8 * density).toInt(), 0)
+            setPadding(0, 0, (7 * density).toInt(), 0)
         }
         statusTextView = statusTv
+
+        val pauseBtn = TextView(this).apply {
+            text = "⏸"
+            visibility = View.GONE
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            gravity = Gravity.CENTER
+            val size = (27 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                rightMargin = (5 * density).toInt()
+            }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(200, 51, 65, 85))
+            }
+            setOnClickListener { app.agentLoop.togglePause() }
+        }
+        pauseBtnView = pauseBtn
 
         val micBtn = TextView(this).apply {
             text = "🎙"
@@ -228,15 +260,13 @@ class FloatingBubbleService : Service() {
             gravity = Gravity.CENTER
             val size = (28 * density).toInt()
             layoutParams = LinearLayout.LayoutParams(size, size).apply {
-                rightMargin = (6 * density).toInt()
+                rightMargin = (5 * density).toInt()
             }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(180, 30, 41, 59))
+                setColor(Color.argb(190, 30, 41, 59))
             }
-            setOnClickListener {
-                app.voiceController.toggleListening()
-            }
+            setOnClickListener { app.voiceController.toggleListening() }
             setOnLongClickListener {
                 val next = if (app.voiceController.state.value.mode == VoiceMode.LIVE) VoiceMode.TAP else VoiceMode.LIVE
                 app.voiceController.setMode(next)
@@ -249,11 +279,11 @@ class FloatingBubbleService : Service() {
         val stopBtn = TextView(this).apply {
             text = "STOP"
             setTextColor(Color.WHITE)
-            textSize = 10.5f
+            textSize = 10f
             setPadding(
-                (10 * density).toInt(),
+                (9 * density).toInt(),
                 (5 * density).toInt(),
-                (10 * density).toInt(),
+                (9 * density).toInt(),
                 (5 * density).toInt()
             )
             background = GradientDrawable().apply {
@@ -262,15 +292,18 @@ class FloatingBubbleService : Service() {
             }
             setOnClickListener {
                 app.voiceController.stopAll()
-                app.agentLoop.stop("Stopped via floating STOP button")
+                app.agentLoop.stop("Stopped via floating STOP")
             }
         }
 
         container.addView(dot)
         container.addView(statusTv)
+        container.addView(pauseBtn)
         container.addView(micBtn)
         container.addView(stopBtn)
 
+        val screenW = resources.displayMetrics.widthPixels
+        val margin = (10 * density).toInt()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -279,8 +312,8 @@ class FloatingBubbleService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (14 * density).toInt()
-            y = (140 * density).toInt()
+            x = margin
+            y = (130 * density).toInt()
         }
 
         var startX = 0
@@ -303,8 +336,8 @@ class FloatingBubbleService : Service() {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
                     if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) moved = true
-                    params.x = startX + dx
-                    params.y = startY + dy
+                    params.x = (startX + dx).coerceIn(0, (screenW - container.width).coerceAtLeast(0))
+                    params.y = (startY + dy).coerceAtLeast(0)
                     runCatching { wm.updateViewLayout(container, params) }
                     true
                 }
@@ -314,6 +347,22 @@ class FloatingBubbleService : Service() {
                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                         }
                         startActivity(openIntent)
+                    } else {
+                        // Smooth magnetic snap to nearest horizontal screen edge
+                        val targetX = if (params.x + container.width / 2 < screenW / 2) {
+                            margin
+                        } else {
+                            (screenW - container.width - margin).coerceAtLeast(margin)
+                        }
+                        ValueAnimator.ofInt(params.x, targetX).apply {
+                            duration = 220L
+                            interpolator = DecelerateInterpolator()
+                            addUpdateListener { anim ->
+                                params.x = anim.animatedValue as Int
+                                runCatching { wm.updateViewLayout(container, params) }
+                            }
+                            start()
+                        }
                     }
                     true
                 }
@@ -371,45 +420,64 @@ class FloatingBubbleService : Service() {
         private val label: String,
         private val isShowMode: Boolean
     ) : View(context) {
+        private var pulseProgress = 0.2f
         private val ringColor = if (isShowMode) Color.rgb(16, 185, 129) else Color.rgb(6, 182, 212)
         private val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 6f
             color = ringColor
         }
-        private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val pulsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 14f
-            color = Color.argb(60, Color.red(ringColor), Color.green(ringColor), Color.blue(ringColor))
+            strokeWidth = 4f
+            color = ringColor
         }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.argb(55, Color.red(ringColor), Color.green(ringColor), Color.blue(ringColor))
+            color = Color.argb(52, Color.red(ringColor), Color.green(ringColor), Color.blue(ringColor))
         }
         private val textBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.argb(235, 9, 13, 24)
+            color = Color.argb(238, 7, 11, 22)
         }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 28f
+            textSize = 27f
             isFakeBoldText = true
             textAlign = Paint.Align.CENTER
+        }
+
+        fun startPulse() {
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 700L
+                repeatCount = 2
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { anim ->
+                    pulseProgress = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val cx = width / 2f
             val cy = height / 2f
-            val r = (minOf(width, height) * 0.24f)
-            canvas.drawCircle(cx, cy, r + 5f, haloPaint)
+            val r = minOf(width, height) * 0.22f
+
+            // Expanding wave ring
+            val pr = r + (r * 0.9f * pulseProgress)
+            pulsePaint.alpha = ((1f - pulseProgress) * 180f).toInt().coerceIn(0, 180)
+            canvas.drawCircle(cx, cy, pr, pulsePaint)
+
             canvas.drawCircle(cx, cy, r, fillPaint)
             canvas.drawCircle(cx, cy, r, outerPaint)
-            canvas.drawCircle(cx, cy, 8f, outerPaint)
+            canvas.drawCircle(cx, cy, 7f, outerPaint)
             if (label.isNotBlank()) {
-                val short = label.take(20)
+                val short = label.take(22)
                 val tw = textPaint.measureText(short)
-                val ty = (cy - r - 22f).coerceAtLeast(36f)
+                val ty = (cy - r - 24f).coerceAtLeast(36f)
                 canvas.drawRoundRect(
                     cx - tw / 2f - 16f,
                     ty - 28f,

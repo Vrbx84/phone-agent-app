@@ -14,10 +14,12 @@ data class UiNodeItem(
     val clickable: Boolean,
     val editable: Boolean,
     val scrollable: Boolean,
-    val focused: Boolean
+    val focused: Boolean,
+    val isPassword: Boolean = false
 ) {
     val label: String
         get() = when {
+            isPassword -> "Password field"
             text.isNotBlank() -> text
             contentDesc.isNotBlank() -> contentDesc
             resourceId.isNotBlank() -> resourceId.substringAfterLast("/")
@@ -30,46 +32,81 @@ data class ScreenSnapshot(
     val nodes: List<UiNodeItem>,
     val treeText: String,
     val signature: String,
+    val hasUnlabeledControls: Boolean = false,
+    val hasPasswordField: Boolean = false,
+    val screenWidth: Int = 1080,
+    val screenHeight: Int = 2400,
     val timestampMs: Long = System.currentTimeMillis()
 ) {
     fun nodeById(id: Int): UiNodeItem? = nodes.firstOrNull { it.id == id }
+
+    /**
+     * Estimates how much the screen changed compared to a previous snapshot (0f..1f).
+     */
+    fun diffRatio(other: ScreenSnapshot?): Float {
+        if (other == null) return 1f
+        if (other.packageName != packageName) return 1f
+        if (nodes.isEmpty() && other.nodes.isEmpty()) return 0f
+        val a = nodes.map { "${it.bounds.centerX() / 20},${it.bounds.centerY() / 20}:${it.text.take(20)}" }.toSet()
+        val b = other.nodes.map { "${it.bounds.centerX() / 20},${it.bounds.centerY() / 20}:${it.text.take(20)}" }.toSet()
+        val union = (a + b).size.coerceAtLeast(1)
+        val intersection = (a intersect b).size
+        return 1f - (intersection.toFloat() / union.toFloat())
+    }
 }
 
 /**
  * Serializes the live Android AccessibilityNodeInfo hierarchy into a compact,
- * indexed text table for fast, low-token LLM grounding (similar to OpenPhoneUse).
+ * indexed text table with built-in password masking so secrets never leave the device.
  */
 object NodeTreeSerializer {
 
-    private const val MAX_NODES = 110
-    private const val MAX_DEPTH = 24
+    private const val MAX_NODES = 120
+    private const val MAX_DEPTH = 26
 
-    fun capture(root: AccessibilityNodeInfo?, packageName: String): ScreenSnapshot {
+    fun capture(
+        root: AccessibilityNodeInfo?,
+        packageName: String,
+        screenWidth: Int,
+        screenHeight: Int
+    ): ScreenSnapshot {
         if (root == null) {
             return ScreenSnapshot(
                 packageName = packageName,
                 nodes = emptyList(),
                 treeText = "(empty screen tree — enable Accessibility or wait for window load)",
-                signature = "empty:$packageName"
+                signature = "empty:$packageName",
+                hasUnlabeledControls = true,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight
             )
         }
 
         val items = mutableListOf<UiNodeItem>()
-        walk(root, 0, items)
+        walk(root, 0, screenWidth, screenHeight, items)
+
+        var unlabeledCount = 0
+        var passwordFound = false
 
         val sb = StringBuilder()
-        sb.appendLine("APP: $packageName | ELEMENTS: ${items.size}")
+        sb.appendLine("APP: $packageName | SCREEN: ${screenWidth}x${screenHeight} | ELEMENTS: ${items.size}")
         for (item in items) {
+            if (item.isPassword) passwordFound = true
+            if (item.clickable && item.text.isBlank() && item.contentDesc.isBlank() && item.resourceId.isBlank()) {
+                unlabeledCount++
+            }
             val flags = buildList {
                 if (item.clickable) add("click")
                 if (item.editable) add("edit")
                 if (item.scrollable) add("scroll")
                 if (item.focused) add("focus")
+                if (item.isPassword) add("pwd")
             }.joinToString(",")
+
             val shortCls = item.className.substringAfterLast(".")
             val shortRes = item.resourceId.substringAfterLast("/").take(28)
-            val txt = item.text.replace("\n", " ").trim().take(70)
-            val desc = item.contentDesc.replace("\n", " ").trim().take(50)
+            val txt = if (item.isPassword) "[HIDDEN_PASSWORD]" else item.text.replace("\n", " ").trim().take(72)
+            val desc = item.contentDesc.replace("\n", " ").trim().take(52)
 
             sb.append("[${item.id}] $shortCls")
             if (flags.isNotEmpty()) sb.append(" ($flags)")
@@ -80,21 +117,61 @@ object NodeTreeSerializer {
         }
 
         val sigInput = "$packageName|" + items.joinToString("|") {
-            "${it.id}:${it.text.take(20)}:${it.bounds.centerX()},${it.bounds.centerY()}"
+            "${it.id}:${if (it.isPassword) "P" else it.text.take(18)}:${it.bounds.centerX() / 10},${it.bounds.centerY() / 10}"
         }
-        val sig = sha256Short(sigInput)
 
         return ScreenSnapshot(
             packageName = packageName,
             nodes = items,
             treeText = sb.toString().trimEnd(),
-            signature = sig
+            signature = sha256Short(sigInput),
+            hasUnlabeledControls = unlabeledCount >= 3 || items.size <= 3,
+            hasPasswordField = passwordFound,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight
         )
+    }
+
+    /**
+     * Re-locates a live AccessibilityNodeInfo matching a previously serialized UiNodeItem
+     * so direct ACTION_CLICK / ACTION_SET_TEXT / ACTION_IME_ENTER execute reliably.
+     */
+    fun findLiveNode(root: AccessibilityNodeInfo?, target: UiNodeItem): AccessibilityNodeInfo? {
+        if (root == null) return null
+        return findRecursive(root, target, 0)
+    }
+
+    private fun findRecursive(
+        node: AccessibilityNodeInfo?,
+        target: UiNodeItem,
+        depth: Int
+    ): AccessibilityNodeInfo? {
+        if (node == null || depth > MAX_DEPTH) return null
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        val sameBounds = kotlin.math.abs(rect.centerX() - target.bounds.centerX()) <= 18 &&
+            kotlin.math.abs(rect.centerY() - target.bounds.centerY()) <= 18
+        if (sameBounds) {
+            val resId = node.viewIdResourceName.orEmpty()
+            val cls = node.className?.toString().orEmpty()
+            val resOk = target.resourceId.isBlank() || resId == target.resourceId
+            val clsOk = cls == target.className || node.isClickable == target.clickable
+            if (resOk && clsOk && (node.isClickable || node.isEditable || node.isScrollable || !target.clickable)) {
+                return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val hit = findRecursive(node.getChild(i), target, depth + 1)
+            if (hit != null) return hit
+        }
+        return null
     }
 
     private fun walk(
         node: AccessibilityNodeInfo?,
         depth: Int,
+        screenW: Int,
+        screenH: Int,
         out: MutableList<UiNodeItem>
     ) {
         if (node == null || depth > MAX_DEPTH || out.size >= MAX_NODES) return
@@ -102,17 +179,19 @@ object NodeTreeSerializer {
 
         val rect = Rect()
         node.getBoundsInScreen(rect)
-        val hasArea = rect.width() > 4 && rect.height() > 4
+        val inViewport = rect.width() > 4 && rect.height() > 4 &&
+            rect.right > 0 && rect.bottom > 0 && rect.left < screenW && rect.top < screenH
 
-        val text = node.text?.toString()?.trim().orEmpty()
+        val isPwd = node.isPassword
+        val text = if (isPwd) "" else node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
         val resId = node.viewIdResourceName?.trim().orEmpty()
         val clickable = node.isClickable
         val editable = node.isEditable
         val scrollable = node.isScrollable
 
-        val isInteresting = hasArea && (
-            clickable || editable || scrollable || text.isNotEmpty() || desc.isNotEmpty()
+        val isInteresting = inViewport && (
+            clickable || editable || scrollable || isPwd || text.isNotEmpty() || desc.isNotEmpty()
         )
 
         if (isInteresting) {
@@ -126,7 +205,8 @@ object NodeTreeSerializer {
                 clickable = clickable,
                 editable = editable,
                 scrollable = scrollable,
-                focused = node.isFocused
+                focused = node.isFocused,
+                isPassword = isPwd
             )
         }
 
@@ -134,7 +214,7 @@ object NodeTreeSerializer {
         for (i in 0 until childCount) {
             if (out.size >= MAX_NODES) break
             val child = node.getChild(i) ?: continue
-            walk(child, depth + 1, out)
+            walk(child, depth + 1, screenW, screenH, out)
         }
     }
 

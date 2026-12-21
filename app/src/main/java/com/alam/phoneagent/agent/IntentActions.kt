@@ -1,5 +1,7 @@
 package com.alam.phoneagent.agent
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -7,7 +9,8 @@ import android.provider.AlarmClock
 import android.provider.Settings
 
 /**
- * Fast-path native Android Intents — way faster and more reliable than tapping through UI.
+ * Fast-path native Android Intents — zero risky permissions required
+ * (uses ACTION_DIAL instead of CALL_PHONE, ACTION_SEND chooser for sharing).
  */
 object IntentActions {
 
@@ -17,7 +20,6 @@ object IntentActions {
 
         val pm = context.packageManager
 
-        // Direct package match first
         val direct = pm.getLaunchIntentForPackage(appQuery.trim())
         if (direct != null) {
             direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -25,7 +27,6 @@ object IntentActions {
             return "Opened $appQuery"
         }
 
-        // Fuzzy match installed launcher labels
         val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val activities = pm.queryIntentActivities(mainIntent, 0)
         val match = activities.firstOrNull {
@@ -43,7 +44,7 @@ object IntentActions {
             if (launch != null) {
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(launch)
-                return "Opened ${match.loadLabel(pm)} (${match.activityInfo.packageName})"
+                return "Opened ${match.loadLabel(pm)}"
             }
         }
         return "App not found: $appQuery"
@@ -58,7 +59,7 @@ object IntentActions {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
-        return "Opened URL: $clean"
+        return "Opened $clean"
     }
 
     fun setAlarm(context: Context, hour: Int, minute: Int, label: String): String {
@@ -71,15 +72,63 @@ object IntentActions {
         }
         return runCatching {
             context.startActivity(intent)
-            "Alarm intent launched for %02d:%02d".format(hour, minute)
+            "Alarm set screen for %02d:%02d".format(hour, minute)
         }.getOrElse { "Failed to set alarm: ${it.message}" }
     }
 
-    fun openSettings(context: Context): String {
-        val intent = Intent(Settings.ACTION_SETTINGS).apply {
+    fun setTimer(context: Context, seconds: Int, label: String): String {
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, seconds.coerceIn(1, 86400))
+            if (label.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            "Timer launched (${seconds}s)"
+        }.getOrElse { "Failed to set timer: ${it.message}" }
+    }
+
+    fun dialNumber(context: Context, number: String): String {
+        val clean = number.filter { it.isDigit() || it == '+' }
+        if (clean.isEmpty()) return "Invalid number"
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
+        return "Opened dialer for $clean"
+    }
+
+    fun shareText(context: Context, text: String): String {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(send, "Share").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+        return "Opened share sheet"
+    }
+
+    fun copyToClipboard(context: Context, text: String): String {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("PhoneAgent", text))
+        return "Copied to clipboard"
+    }
+
+    fun openSettings(context: Context): String {
+        context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return "Opened Settings"
+    }
+
+    fun openWifiSettings(context: Context): String {
+        context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "Opened Wi-Fi Settings"
+    }
+
+    fun openBluetoothSettings(context: Context): String {
+        context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "Opened Bluetooth Settings"
     }
 }

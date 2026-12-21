@@ -4,21 +4,21 @@ import kotlinx.coroutines.CompletableDeferred
 
 /**
  * Mandatory human-in-the-loop gate modeled after OpenPhoneUse's ConfirmPolicyGate.
- * Checks both LLM-declared risk AND deterministic keyword heuristics (English + Hindi)
- * so high-risk actions (pay/delete/send/password/OTP) can never execute silently.
+ * Checks both LLM-declared risk AND deterministic keyword heuristics (English + Hindi).
  */
 object ConfirmPolicyGate {
 
     private val MONEY_WORDS = listOf(
         "pay", "payment", "upi", "transfer", "checkout", "buy now", "place order",
-        "purchase", "send money", "debit", "credit", "₹", "rs.", "inr", "भुगतान", "पेमेंट", "खरीदें"
+        "purchase", "send money", "debit", "credit", "₹", "rs.", "inr",
+        "भुगतान", "पेमेंट", "खरीदें", "पैसे"
     )
     private val DELETE_WORDS = listOf(
         "delete", "remove", "erase", "uninstall", "factory reset", "clear all",
-        "wipe", "format", "trash", "हटाएं", "डिलीट", "मिटाएं"
+        "wipe", "format", "trash", "हटाएं", "डिलीट", "मिटाएं", "अनइंस्टॉल"
     )
     private val SEND_WORDS = listOf(
-        "send", "post", "publish", "submit", "reply", "forward", "tweet",
+        "send", "post", "publish", "submit", "reply", "forward", "tweet", "share",
         "भेजें", "पोस्ट", "सबमिट"
     )
     private val SECURITY_WORDS = listOf(
@@ -30,8 +30,11 @@ object ConfirmPolicyGate {
         val declared = action.risk
         if (declared != RiskLevel.SAFE) return declared
 
-        // Only evaluate UI clicks/typing/submits/intents for destructive intent
-        if (action.action !in setOf("tap_node", "tap_xy", "long_press", "type", "open_url")) {
+        if (action.action in setOf("share_text", "dial_number")) {
+            return RiskLevel.EXTERNAL_SEND
+        }
+
+        if (action.action !in setOf("tap_node", "tap_xy", "double_tap", "long_press", "type", "open_url")) {
             return RiskLevel.SAFE
         }
 
@@ -41,24 +44,24 @@ object ConfirmPolicyGate {
             DELETE_WORDS.any { combined.contains(it) } -> RiskLevel.DELETE
             SECURITY_WORDS.any { combined.contains(it) } -> RiskLevel.SECURITY
             SEND_WORDS.any { combined.contains(it) } &&
-                action.action in setOf("tap_node", "tap_xy") -> RiskLevel.EXTERNAL_SEND
+                action.action in setOf("tap_node", "tap_xy", "double_tap") -> RiskLevel.EXTERNAL_SEND
             else -> RiskLevel.SAFE
         }
     }
 
     fun requiresUserApproval(risk: RiskLevel): Boolean = risk != RiskLevel.SAFE
 
-    class PendingGate {
+    class PendingGate<T> {
         @Volatile
-        private var current: CompletableDeferred<Boolean>? = null
+        private var current: CompletableDeferred<T>? = null
 
-        fun create(): CompletableDeferred<Boolean> {
+        fun create(): CompletableDeferred<T> {
             current?.cancel()
-            return CompletableDeferred<Boolean>().also { current = it }
+            return CompletableDeferred<T>().also { current = it }
         }
 
-        fun resolve(allowed: Boolean) {
-            current?.complete(allowed)
+        fun resolve(value: T) {
+            current?.complete(value)
             current = null
         }
 

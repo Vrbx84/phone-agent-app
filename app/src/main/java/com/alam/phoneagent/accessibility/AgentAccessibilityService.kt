@@ -3,15 +3,18 @@ package com.alam.phoneagent.accessibility
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
 import com.alam.phoneagent.PhoneAgentApp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Core no-root AccessibilityService powering perception, event-driven
- * settle detection (Skydive-style speed boost), and gesture execution.
+ * Core no-root AccessibilityService with:
+ * - Instant TargetAppGuard auto-pause on blocked apps
+ * - Password-safe ScreenSnapshot serialization
+ * - Event-driven stability waiter (waits just long enough for animations to finish)
  */
 class AgentAccessibilityService : AccessibilityService() {
 
@@ -37,7 +40,10 @@ class AgentAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) {
-            _lastUiEventMs.value = System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            if (now - _lastUiEventMs.value > 50L) {
+                _lastUiEventMs.value = now
+            }
         }
     }
 
@@ -53,18 +59,24 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     fun snapshot(): ScreenSnapshot {
+        val dm = resources.displayMetrics
         val root = rootInActiveWindow
         val pkg = root?.packageName?.toString() ?: _activePackage.value.ifBlank { "unknown" }
-        return NodeTreeSerializer.capture(root, pkg)
+        return NodeTreeSerializer.capture(root, pkg, dm.widthPixels, dm.heightPixels)
     }
 
     /**
-     * Event-driven wait until UI settles after a gesture — avoids sluggish
-     * fixed sleeps when the screen updates quickly (Skydive-style reactivity).
+     * Event-driven settle waiter: waits for the first UI event after `afterMs`,
+     * then gives animations a brief quiet window so the next snapshot isn't mid-transition.
      */
     suspend fun awaitUiSettle(afterMs: Long, maxWaitMs: Long = 1600L) {
-        withTimeoutOrNull(maxWaitMs) {
+        val changed = withTimeoutOrNull(maxWaitMs) {
             _lastUiEventMs.first { it > afterMs }
+        }
+        if (changed != null) {
+            delay(180L)
+        } else {
+            delay(120L)
         }
     }
 

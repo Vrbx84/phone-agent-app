@@ -13,18 +13,21 @@ Plug in **any AI model or API** (OpenAI, Google Gemini, Anthropic Claude, OpenRo
 
 ## Flagship Features
 
-- **Skydive Liquid-Glass Orb UI (`SkydiveOrb`)**
-  - Pure vector-drawn animated orb reacting live to microphone RMS levels, thinking spin, and speaking ripples.
-  - Cosmic obsidian backdrop, frosted glass cards, floating bottom dock pill, and magnetic edge-snapping overlay bubble.
+- **Skydive Liquid-Glass Orb UI & Moving Mouse Cursor**
+  - Pure vector-drawn animated orb (`SkydiveOrb`) reacting live to microphone RMS levels, thinking spin, and speaking ripples.
+  - Smooth gliding **Skydive-style mouse cursor** (`SkydiveCursorView`) showing live taps, swipes, scrolls, and `Show Mode` targets with click ripples and action badges.
+  - Cosmic obsidian backdrop, frosted glass cards, floating bottom dock pill, and magnetic edge-snapping overlay bubble with a one-tap **`✕` close button**.
+  - **Keep Screen Awake:** Uses `FLAG_KEEP_SCREEN_ON` automatically while Live mic or an agent run is active (clears immediately on stop/standby).
 - **Dual Free Voice Modes (Zero Extra API Cost)**
   - **Tap-to-Talk:** Single-tap orb or floating bubble mic button (battery-friendly).
-  - **Live Mode:** Continuous hands-free listening loop with automatic echo suppression while TTS speaks.
-  - **Hindi / Hinglish / English Commands:** `"stop"` / `"ruko"` to halt, `"pause"` / `"resume"`, `"allow"` / `"हाँ"` or `"deny"` / `"नहीं"` for safety approvals, or speak mid-task **Steer** instructions.
-  - **Speak Replies (TTS):** Reads summaries, Show Mode guides, questions, and safety prompts aloud.
+  - **Live Mode (Beep-Free & Media-Aware):** Suppresses system `NOTIFICATION`/`SYSTEM` start chimes, uses longer silence windows with exponential backoff, and automatically enters **Standby** whenever YouTube/Spotify/media plays so videos never pause.
+  - **Quiet `OK`-Only Mode (Default):** Minimal `"OK"` status confirmations by default (TTS replies disabled unless you toggle them on in **Control → Setup**).
+  - **Hindi / Hinglish / English Commands:** `"stop"` / `"ruko"` to halt, `"pause"` / `"resume"`, `"allow"` / `"always"` / `"हाँ"` or `"deny"` / `"नहीं"` for safety approvals, or speak mid-task **Steer** instructions.
 - **Faster & Smarter Agent Engine**
+  - **Instant `0ms FastCommandRouter`:** Executes common English/Hindi/Hinglish intents (`Open YouTube`, `YouTube chalao`, `Back`, `Home`, `Settings`, `Wi-Fi`, `Alarm`, `Timer`) locally in `< 40ms` with zero API calls.
   - **Multi-Action Batching (`actions: [...]`):** Chains up to 3–4 consecutive actions in one LLM call for Skydive-class responsiveness.
   - **Direct Node Actions + Gesture Fallback:** Uses `ACTION_CLICK`, `ACTION_SET_TEXT`, and `ACTION_IME_ENTER` first, falling back to `dispatchGesture()` for custom views.
-  - **Adaptive Vision (`Off` / `Auto` / `On`):** In `Auto`, captures Set-of-Mark screenshots only when needed (unlabeled icons, stuck loop, or step 1) and auto-hides PhoneAgent's own bubble during capture.
+  - **Adaptive Vision (`Off` / `Auto` / `On`):** In `Auto`, captures Set-of-Mark screenshots only when needed (unlabeled icons or stuck screen — never wastes bandwidth on clear text screens) and auto-hides PhoneAgent's bubble/cursor during capture.
   - **Smart Auto-Failover:** Automatically retries with your backup API profile if the primary model fails or hits `429`.
   - **`ask_user` Collaboration:** Asks you with option chips (touch or voice) instead of guessing when something is ambiguous.
 - **Default English UI + Multilingual Conversations:** Crisp English interface by default; speaks and replies automatically in the user's language (English, Hindi, or Hinglish).
@@ -86,6 +89,21 @@ Plug in **any AI model or API** (OpenAI, Google Gemini, Anthropic Claude, OpenRo
 ```
 
 Release builds run automatically on GitHub Actions via `.github/workflows/build.yml` using `RELEASE_KEYSTORE_B64` secrets (zero `.keystore` files committed).
+
+## Credits & Acknowledgements
+
+PhoneAgent is a standalone Kotlin + Jetpack Compose implementation built from scratch, inspired by the architectural patterns, UX ideas, and open-source research of the following projects:
+
+| Project | License | What Inspired PhoneAgent |
+|---|---|---|
+| [**OpenAI Skydive**](https://openai.com/index/meet-skydive/) | Proprietary (concept) | Real-time voice-first collaboration, **Do vs. Show** guidance mode, moving cursor/annotation overlays, and mid-task steering UX |
+| [**`AAswordman/Operit`**](https://github.com/AAswordman/Operit) | Custom | Modular tool-calling and flexible AI agent workspace architecture |
+| [**`yashab-cyber/opendroid`**](https://github.com/yashab-cyber/opendroid) | Custom | `TargetAppGuard` sensitive-app blocklist and hybrid intent-first action pattern |
+| [**`fundotinc/joyride`**](https://github.com/fundotinc/joyride) | MIT | Minimal `accessibility_service.xml` configuration, floating pill overlay, and pointer/highlight feedback concept |
+| [**`joungminsung/OpenPhoneUse`**](https://github.com/joungminsung/OpenPhoneUse) | MIT | `ConfirmPolicyGate` risk-approval gate, Set-of-Mark (SoM) screenshot grounding, and `RouteRecorder`/`Replay` routine pattern |
+| [**`sannabotdev/sannabotapp`**](https://github.com/sannabotdev/sannabotapp) | Open-source | Voice-first assistant design combining native APIs with Accessibility fallback |
+
+> Note: PhoneAgent is an independent open-source project and is not affiliated with, endorsed by, or connected to OpenAI or the maintainers of the repositories above. All third-party trademarks belong to their respective owners.
 
 ## License
 

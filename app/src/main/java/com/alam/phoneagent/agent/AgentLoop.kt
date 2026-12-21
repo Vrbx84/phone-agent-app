@@ -45,6 +45,8 @@ class AgentLoop(
     @Volatile
     private var steeringNote: String = ""
 
+    var onSpeakEvent: ((String) -> Unit)? = null
+
     private val _uiState = MutableStateFlow(AgentUiState())
     val uiState: StateFlow<AgentUiState> = _uiState.asStateFlow()
 
@@ -168,6 +170,7 @@ class AgentLoop(
 
                     val resp = result.getOrElse { err ->
                         log("API Error: ${err.message}", LogKind.ERROR)
+                        onSpeakEvent?.invoke("API error occurred.")
                         stop("API error")
                         return@launch
                     }
@@ -186,6 +189,7 @@ class AgentLoop(
                     if (action.action == "done") {
                         val summary = action.text.ifBlank { action.thought.ifBlank { "Task completed." } }
                         log("✅ Done: $summary", LogKind.DONE)
+                        onSpeakEvent?.invoke(summary)
                         _uiState.update { it.copy(isRunning = false, statusText = "Done") }
                         return@launch
                     }
@@ -212,8 +216,11 @@ class AgentLoop(
                                 durationMs = 2600L
                             )
                             log("👁 Show Guide: highlighted \"$label\" at (${hx.toInt()}, ${hy.toInt()})", LogKind.DONE)
+                            onSpeakEvent?.invoke("यहाँ टैप करें: $label")
                         } else {
-                            log("👁 Guide: ${action.thought.ifBlank { action.text }}", LogKind.DONE)
+                            val g = action.thought.ifBlank { action.text }
+                            log("👁 Guide: $g", LogKind.DONE)
+                            onSpeakEvent?.invoke(g)
                         }
                         _uiState.update { it.copy(isRunning = false, statusText = "Highlighted target (Show mode)") }
                         return@launch
@@ -226,6 +233,7 @@ class AgentLoop(
 
                     if (ConfirmPolicyGate.requiresUserApproval(risk)) {
                         log("🛡 Safety Gate triggered (${risk.label}): waiting for approval...", LogKind.SAFETY)
+                        onSpeakEvent?.invoke("अनुमति चाहिए: ${risk.label}. बोलें हाँ या नहीं।")
                         _uiState.update {
                             it.copy(
                                 statusText = "Waiting for confirmation (${risk.label})",
@@ -296,6 +304,7 @@ class AgentLoop(
             )
         }
         log("🛡 TargetAppGuard PAUSED automation on blocked app: $pkg", LogKind.SAFETY)
+        onSpeakEvent?.invoke("सुरक्षा के लिए रुक गया हूँ।")
     }
 
     fun clearLogs() {

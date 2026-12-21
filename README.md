@@ -13,7 +13,14 @@ Plug in **any AI model or API** (OpenAI, Google Gemini, Anthropic Claude, OpenRo
 
 ## Key Features
 
-- **Skydive-Style Do Mode & Show Mode**
+- **Dual Free Voice Modes (No Extra API Cost)**
+  - **Tap-to-Talk:** Single-tap glowing orb or floating bubble mic button (battery-friendly).
+  - **Live Mode:** Continuous hands-free listening loop with echo suppression while TTS speaks.
+  - **Voice Controls (Hindi / Hinglish / English):** Say `"stop"`/`"ruko"`, `"allow"`/`"हाँ"` or `"deny"`/`"नहीं"` for safety gates, or speak mid-task **Steer** instructions.
+  - **Speak Replies (TTS):** Reads completion summaries, Show Mode guides, and safety alerts aloud.
+- **Skydive-Style Liquid-Glass UI & Do/Show Modes**
+  - Animated cosmic **SkydiveOrb** reacting live to microphone RMS levels, thinking spin, and speaking ripples.
+  - Frosted glass cards & floating bottom dock pill.
   - **Do Mode:** Executes taps, typing, scrolling, and fast Android Intents (`open_app`, `set_alarm`, `open_settings`, `open_url`) with live tap-ring feedback.
   - **Show Mode:** Visual tutor mode — never clicks anything! Highlights the exact target element on screen with a green glowing ring + label.
 - **Universal Any-Model API System**

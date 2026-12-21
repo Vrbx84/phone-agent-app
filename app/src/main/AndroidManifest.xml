@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Minimal permissions (Play Protect safe; no SMS/Contacts/REQUEST_INSTALL_PACKAGES) -->
+    <!-- Minimal permissions for automation + optional free on-device voice control -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Android 11+ package visibility for IntentActions.openApp() -->
+    <!-- Android 11+ visibility for apps, alarms, speech recognition & TTS -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -20,6 +22,12 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.SET_TIMER" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 
@@ -57,14 +65,14 @@
                 android:resource="@xml/accessibility_service" />
         </service>
 
-        <!-- Floating Status Pill, Tap/Ink Highlight Pointer & Red STOP Kill-Switch -->
+        <!-- Floating Status Pill, Visual Tap Pointer, Mic Trigger & Red STOP Kill-Switch -->
         <service
             android:name=".overlay.FloatingBubbleService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Floating status overlay, visual tap pointer, and emergency stop control for user-initiated AI phone automation." />
+                android:value="Floating status overlay, visual tap pointer, voice mic trigger, and emergency stop control for user-initiated AI phone automation." />
         </service>
 
     </application>

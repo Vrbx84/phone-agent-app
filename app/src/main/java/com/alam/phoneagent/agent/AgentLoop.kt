@@ -41,11 +41,12 @@ class AgentLoop(
     private val providerRepo: ProviderRepository,
     private val llmClient: UniversalLlmClient,
     private val targetAppGuard: TargetAppGuard,
+    private val trustPrefs: TrustPreferences,
     private val routineStore: RoutineStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var runJob: Job? = null
-    private val pendingConfirm = ConfirmPolicyGate.PendingGate<Boolean>()
+    private val pendingConfirm = ConfirmPolicyGate.PendingGate<ApprovalDecision>()
     private val pendingQuestion = ConfirmPolicyGate.PendingGate<String>()
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
@@ -88,9 +89,18 @@ class AgentLoop(
         log(if (pauseFlag) "⏸ Paused by user" else "▶ Resumed", LogKind.SAFETY)
     }
 
-    fun approvePending(allowed: Boolean) {
+    fun decidePending(decision: ApprovalDecision) {
+        val pkg = _uiState.value.pendingConfirmation?.packageName.orEmpty()
+        if (decision == ApprovalDecision.ALLOW_ALWAYS_APP && pkg.isNotBlank()) {
+            trustPrefs.trustPackage(pkg)
+            log("Trusted app saved: $pkg", LogKind.SAFETY, "TRUST")
+        }
         _uiState.update { it.copy(pendingConfirmation = null) }
-        pendingConfirm.resolve(allowed)
+        pendingConfirm.resolve(decision)
+    }
+
+    fun approvePending(allowed: Boolean) {
+        decidePending(if (allowed) ApprovalDecision.ALLOW_ONCE else ApprovalDecision.DENY)
     }
 
     fun answerQuestion(answer: String) {
@@ -116,7 +126,7 @@ class AgentLoop(
             steps = st.lastRecordedSteps
         )
         log("Saved routine: \"${saved.title}\" (${saved.steps.size} steps)", LogKind.ROUTINE, "SAVED")
-        onSpeakEvent?.invoke("रूटीन सेव हो गया।")
+        onSpeakEvent?.invoke("Routine saved.")
         return true
     }
 
@@ -124,7 +134,7 @@ class AgentLoop(
         val service = AgentAccessibilityService.instance
         if (service == null) {
             log("Accessibility Service is OFF. Enable it in Control → Setup.", LogKind.ERROR)
-            onSpeakEvent?.invoke("पहले एक्सेसिबिलिटी सर्विस चालू करें।")
+            onSpeakEvent?.invoke("Please enable Accessibility Service first.")
             return
         }
         if (routine.steps.isEmpty()) {
@@ -194,9 +204,9 @@ class AgentLoop(
                     )
 
                     val risk = ConfirmPolicyGate.evaluateRisk(action, step.targetLabel.ifBlank { step.app })
-                    if (ConfirmPolicyGate.requiresUserApproval(risk)) {
-                        val approved = requestApproval(action, step.targetLabel, snap.packageName, risk)
-                        if (!approved) {
+                    if (ConfirmPolicyGate.requiresUserApproval(risk, snap.packageName, trustPrefs)) {
+                        val decision = requestApproval(action, step.targetLabel, snap.packageName, risk)
+                        if (decision == ApprovalDecision.DENY) {
                             finishRun(routine.goal, "Denied by user", false, "REPLAY", "Routine", idx + 1, startMs, routine.steps)
                             return@launch
                         }
@@ -217,7 +227,7 @@ class AgentLoop(
                 }
 
                 routineStore.recordRoutineRun(routine.id)
-                onSpeakEvent?.invoke("रूटीन पूरा हो गया।")
+                onSpeakEvent?.invoke("Routine completed.")
                 finishRun(routine.goal, "Routine completed", true, "REPLAY", "Zero-Token", routine.steps.size, startMs, routine.steps)
             } catch (_: CancellationException) {
                 // Clean cancel
@@ -238,14 +248,14 @@ class AgentLoop(
         val service = AgentAccessibilityService.instance
         if (service == null) {
             log("Accessibility Service is OFF. Enable it in Control → Setup.", LogKind.ERROR)
-            onSpeakEvent?.invoke("पहले एक्सेसिबिलिटी सर्विस चालू करें।")
+            onSpeakEvent?.invoke("Please enable Accessibility Service first.")
             return
         }
 
         val chain = providerRepo.getFailoverChain(_uiState.value.autoFailover)
         if (chain.isEmpty()) {
             log("No AI model configured. Add one in Models tab.", LogKind.ERROR)
-            onSpeakEvent?.invoke("पहले मॉडल एपीआई जोड़ें।")
+            onSpeakEvent?.invoke("Please add an API model first.")
             return
         }
 
@@ -377,7 +387,7 @@ class AgentLoop(
 
                     if (rawReply == null) {
                         log("All models failed: $lastErr", LogKind.ERROR, "API")
-                        onSpeakEvent?.invoke("एपीआई से कनेक्ट नहीं हो पाया।")
+                        onSpeakEvent?.invoke("Could not connect to the AI model API.")
                         finishRun(cleanGoal, "API error: $lastErr", false, mode.shortLabel, usedModel, step, startMs, recorded)
                         return@launch
                     }
@@ -451,7 +461,7 @@ class AgentLoop(
                                     durationMs = 2800L
                                 )
                                 log("Highlighted \"$label\"", LogKind.DONE, "SHOW")
-                                onSpeakEvent?.invoke("यहाँ टैप करें: $label")
+                                onSpeakEvent?.invoke("Tap here: $label")
                             } else {
                                 val guide = action.thought.ifBlank { action.text }
                                 log(guide, LogKind.DONE, "SHOW")
@@ -467,14 +477,19 @@ class AgentLoop(
                             ?: action.app.ifBlank { action.url.ifBlank { action.number.ifBlank { action.action } } }
                         val risk = ConfirmPolicyGate.evaluateRisk(action, targetLabel)
 
-                        if (ConfirmPolicyGate.requiresUserApproval(risk)) {
-                            val allowed = requestApproval(action, targetLabel, liveSnap.packageName, risk)
-                            if (!allowed) {
+                        if (ConfirmPolicyGate.requiresUserApproval(risk, liveSnap.packageName, trustPrefs)) {
+                            val decision = requestApproval(action, targetLabel, liveSnap.packageName, risk)
+                            if (decision == ApprovalDecision.DENY) {
                                 log("Denied by user (${risk.label}). Stopping safely.", LogKind.SAFETY, "DENY")
                                 finishRun(cleanGoal, "Denied by user", false, mode.shortLabel, usedModel, step, startMs, recorded)
                                 return@launch
                             }
-                            log("Approved by user", LogKind.SAFETY, "OK")
+                            log(
+                                if (decision == ApprovalDecision.ALLOW_ALWAYS_APP) "Approved & trusted app"
+                                else "Approved once",
+                                LogKind.SAFETY,
+                                "OK"
+                            )
                         }
 
                         val beforeMs = System.currentTimeMillis()
@@ -516,7 +531,7 @@ class AgentLoop(
                 }
 
                 log("Reached max steps ($maxSteps).", LogKind.SAFETY, "LIMIT")
-                onSpeakEvent?.invoke("मैक्सिमम स्टेप्स पूरे हो गए।")
+                onSpeakEvent?.invoke("Reached maximum steps.")
                 finishRun(cleanGoal, "Max steps reached", false, mode.shortLabel, usedModel, maxSteps, startMs, recorded)
             } catch (_: CancellationException) {
                 // Clean cancel
@@ -557,7 +572,7 @@ class AgentLoop(
             )
         }
         log("TargetAppGuard paused on $pkg", LogKind.SAFETY, "GUARD")
-        onSpeakEvent?.invoke("सुरक्षा के लिए रुक गया हूँ।")
+        onSpeakEvent?.invoke("Paused for safety on sensitive app.")
     }
 
     fun clearLogs() {
@@ -584,9 +599,9 @@ class AgentLoop(
         targetLabel: String,
         pkg: String,
         risk: RiskLevel
-    ): Boolean {
+    ): ApprovalDecision {
         log("Approval needed (${risk.label})", LogKind.SAFETY, "GATE")
-        onSpeakEvent?.invoke("अनुमति चाहिए: ${risk.label}. बोलें हाँ या नहीं।")
+        onSpeakEvent?.invoke("Approval needed for ${risk.label}. Tap allow, always, or deny.")
         _uiState.update {
             it.copy(
                 statusText = "Approval needed (${risk.label})",

@@ -30,6 +30,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.alam.phoneagent.PhoneAgentApp
+import com.alam.phoneagent.agent.ApprovalDecision
+import com.alam.phoneagent.agent.PendingConfirmation
+import com.alam.phoneagent.agent.PendingQuestion
+import com.alam.phoneagent.agent.RiskLevel
 import com.alam.phoneagent.ui.MainActivity
 import com.alam.phoneagent.voice.VoiceMode
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +65,7 @@ class FloatingBubbleService : Service() {
     private var statusTextView: TextView? = null
     private var micBtnView: TextView? = null
     private var pauseBtnView: TextView? = null
+    private var approvalCardView: View? = null
     private var pointerView: HighlightPointerView? = null
     private var hidePointerRunnable: Runnable? = null
 
@@ -115,6 +120,8 @@ class FloatingBubbleService : Service() {
                 pauseBtnView?.visibility = if (agent.isRunning) View.VISIBLE else View.GONE
                 pauseBtnView?.text = if (agent.isPaused) "▶" else "⏸"
 
+                updateFloatingPromptCard(agent.pendingConfirmation, agent.pendingQuestion)
+
                 val nm = getSystemService(NotificationManager::class.java)
                 nm.notify(NOTIF_ID, buildNotification(agent.statusText.ifBlank { shortStatus }))
             }
@@ -151,9 +158,125 @@ class FloatingBubbleService : Service() {
         scope.cancel()
         hidePointerRunnable?.let { mainHandler.removeCallbacks(it) }
         removeViewSafe(bubbleView)
+        removeViewSafe(approvalCardView)
         removeViewSafe(pointerView)
         bubbleView = null
+        approvalCardView = null
         pointerView = null
+    }
+
+    /**
+     * Shows an inline Approval / Question card RIGHT OVER whichever app is currently open,
+     * so the user NEVER has to switch back to PhoneAgent to tap Allow, Always, or Deny.
+     */
+    private fun updateFloatingPromptCard(
+        pending: PendingConfirmation?,
+        question: PendingQuestion?
+    ) {
+        val wm = windowManager ?: return
+        if (!Settings.canDrawOverlays(this)) return
+
+        removeViewSafe(approvalCardView)
+        approvalCardView = null
+
+        val app = applicationContext as PhoneAgentApp
+        val d = resources.displayMetrics.density
+
+        if (pending == null && question == null) return
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((14 * d).toInt(), (12 * d).toInt(), (14 * d).toInt(), (12 * d).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.argb(246, 10, 14, 28))
+                cornerRadius = 22f * d
+                setStroke(
+                    (1.4f * d).toInt(),
+                    if (pending != null) Color.rgb(245, 158, 11) else Color.rgb(6, 182, 212)
+                )
+            }
+        }
+
+        if (pending != null) {
+            card.addView(TextView(this).apply {
+                text = "Approval · ${pending.risk.label}"
+                setTextColor(Color.rgb(245, 158, 11))
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            card.addView(TextView(this).apply {
+                text = pending.actionDescription.take(120)
+                setTextColor(Color.WHITE)
+                textSize = 12f
+                setPadding(0, (4 * d).toInt(), 0, (10 * d).toInt())
+            })
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val allowAlwaysAllowed = pending.risk != RiskLevel.MONEY && pending.risk != RiskLevel.SECURITY
+            row.addView(makeOverlayBtn("Deny", Color.rgb(239, 68, 68), d) {
+                app.agentLoop.decidePending(ApprovalDecision.DENY)
+            })
+            if (allowAlwaysAllowed) {
+                row.addView(makeOverlayBtn("Always", Color.rgb(59, 130, 246), d) {
+                    app.agentLoop.decidePending(ApprovalDecision.ALLOW_ALWAYS_APP)
+                })
+            }
+            row.addView(makeOverlayBtn("Allow", Color.rgb(16, 185, 129), d) {
+                app.agentLoop.decidePending(ApprovalDecision.ALLOW_ONCE)
+            })
+            card.addView(row)
+        } else if (question != null) {
+            card.addView(TextView(this).apply {
+                text = question.question.take(140)
+                setTextColor(Color.WHITE)
+                textSize = 12.5f
+                setPadding(0, 0, 0, (8 * d).toInt())
+            })
+            if (question.options.isNotEmpty()) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                question.options.take(3).forEach { opt ->
+                    row.addView(makeOverlayBtn(opt.take(16), Color.rgb(6, 182, 212), d) {
+                        app.agentLoop.answerQuestion(opt)
+                    })
+                }
+                card.addView(row)
+            }
+        }
+
+        val params = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels - (32 * d).toInt()).coerceAtLeast(240),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = (72 * d).toInt()
+        }
+
+        runCatching {
+            wm.addView(card, params)
+            approvalCardView = card
+        }
+    }
+
+    private fun makeOverlayBtn(label: String, bgColor: Int, d: Float, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = (4 * d).toInt()
+                rightMargin = (4 * d).toInt()
+            }
+            background = GradientDrawable().apply {
+                setColor(bgColor)
+                cornerRadius = 999f
+            }
+            setOnClickListener { onClick() }
+        }
     }
 
     fun showTapHighlight(x: Float, y: Float, label: String, isShowMode: Boolean, durationMs: Long = 950L) {
@@ -270,7 +393,7 @@ class FloatingBubbleService : Service() {
             setOnLongClickListener {
                 val next = if (app.voiceController.state.value.mode == VoiceMode.LIVE) VoiceMode.TAP else VoiceMode.LIVE
                 app.voiceController.setMode(next)
-                app.voiceController.speak(if (next == VoiceMode.LIVE) "लाइव वॉइस मोड" else "टैप मोड")
+                app.voiceController.speak(if (next == VoiceMode.LIVE) "Live voice mode" else "Tap mode")
                 true
             }
         }

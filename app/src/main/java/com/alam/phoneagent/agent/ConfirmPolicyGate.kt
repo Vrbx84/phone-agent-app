@@ -1,29 +1,91 @@
 package com.alam.phoneagent.agent
 
+import android.content.Context
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Mandatory human-in-the-loop gate modeled after OpenPhoneUse's ConfirmPolicyGate.
- * Checks both LLM-declared risk AND deterministic keyword heuristics (English + Hindi).
+ * Persists user approval preferences so users never have to re-approve the same
+ * app or action category repeatedly.
+ */
+class TrustPreferences(context: Context) {
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _autoApproveSend = MutableStateFlow(prefs.getBoolean(KEY_AUTO_SEND, false))
+    val autoApproveSend: StateFlow<Boolean> = _autoApproveSend.asStateFlow()
+
+    private val _autoApproveDelete = MutableStateFlow(prefs.getBoolean(KEY_AUTO_DELETE, false))
+    val autoApproveDelete: StateFlow<Boolean> = _autoApproveDelete.asStateFlow()
+
+    private val _trustedPackages = MutableStateFlow(
+        (prefs.getStringSet(KEY_TRUSTED_PKGS, emptySet()) ?: emptySet()).toSortedSet()
+    )
+    val trustedPackages: StateFlow<Set<String>> = _trustedPackages.asStateFlow()
+
+    fun setAutoApproveSend(enabled: Boolean) {
+        _autoApproveSend.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_SEND, enabled).apply()
+    }
+
+    fun setAutoApproveDelete(enabled: Boolean) {
+        _autoApproveDelete.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_DELETE, enabled).apply()
+    }
+
+    fun trustPackage(packageName: String) {
+        val clean = packageName.trim().lowercase()
+        if (clean.isEmpty() || !clean.contains(".")) return
+        val updated = (_trustedPackages.value + clean).toSortedSet()
+        _trustedPackages.value = updated
+        prefs.edit().putStringSet(KEY_TRUSTED_PKGS, updated).apply()
+    }
+
+    fun untrustPackage(packageName: String) {
+        val updated = (_trustedPackages.value - packageName).toSortedSet()
+        _trustedPackages.value = updated
+        prefs.edit().putStringSet(KEY_TRUSTED_PKGS, updated).apply()
+    }
+
+    fun isPackageTrusted(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        return _trustedPackages.value.contains(packageName.trim().lowercase())
+    }
+
+    companion object {
+        private const val PREFS_NAME = "trust_preferences"
+        private const val KEY_AUTO_SEND = "auto_approve_send"
+        private const val KEY_AUTO_DELETE = "auto_approve_delete"
+        private const val KEY_TRUSTED_PKGS = "trusted_packages"
+    }
+}
+
+enum class ApprovalDecision { DENY, ALLOW_ONCE, ALLOW_ALWAYS_APP }
+
+/**
+ * Human-in-the-loop safety gate using strict WHOLE-WORD regex matching on the
+ * actual target label (NOT verbose LLM thought prose) to eliminate false positives
+ * like "display"/"replay" matching "pay" or "opinion" matching "pin".
  */
 object ConfirmPolicyGate {
 
-    private val MONEY_WORDS = listOf(
-        "pay", "payment", "upi", "transfer", "checkout", "buy now", "place order",
-        "purchase", "send money", "debit", "credit", "₹", "rs.", "inr",
-        "भुगतान", "पेमेंट", "खरीदें", "पैसे"
+    private val MONEY_REGEX = Regex(
+        """\b(pay|payment|upi|transfer|checkout|buy\s+now|place\s+order|purchase|send\s+money|debit|inr)\b|₹|भुगतान|पेमेंट|खरीदें""",
+        RegexOption.IGNORE_CASE
     )
-    private val DELETE_WORDS = listOf(
-        "delete", "remove", "erase", "uninstall", "factory reset", "clear all",
-        "wipe", "format", "trash", "हटाएं", "डिलीट", "मिटाएं", "अनइंस्टॉल"
+    private val DELETE_REGEX = Regex(
+        """\b(delete|erase|uninstall|factory\s+reset|clear\s+all|wipe|format)\b|हटाएं|डिलीट|मिटाएं|अनइंस्टॉल""",
+        RegexOption.IGNORE_CASE
     )
-    private val SEND_WORDS = listOf(
-        "send", "post", "publish", "submit", "reply", "forward", "tweet", "share",
-        "भेजें", "पोस्ट", "सबमिट"
+    private val SEND_REGEX = Regex(
+        """\b(send|post|publish|submit|forward|tweet)\b|भेजें|पोस्ट|सबमिट""",
+        RegexOption.IGNORE_CASE
     )
-    private val SECURITY_WORDS = listOf(
-        "password", "passcode", "pin", "otp", "2fa", "grant permission", "allow all",
-        "developer", "disable", "turn off security", "पासवर्ड", "ओटीपी"
+    private val SECURITY_REGEX = Regex(
+        """\b(password|passcode|otp|2fa|grant\s+permission|disable\s+security)\b|पासवर्ड|ओटीपी""",
+        RegexOption.IGNORE_CASE
     )
 
     fun evaluateRisk(action: AgentAction, targetLabel: String): RiskLevel {
@@ -34,22 +96,43 @@ object ConfirmPolicyGate {
             return RiskLevel.EXTERNAL_SEND
         }
 
-        if (action.action !in setOf("tap_node", "tap_xy", "double_tap", "long_press", "type", "open_url")) {
+        if (action.action !in setOf("tap_node", "tap_xy", "double_tap", "long_press", "open_url")) {
             return RiskLevel.SAFE
         }
 
-        val combined = "$targetLabel ${action.text} ${action.thought}".lowercase()
+        // Only inspect actual visible control label (never noisy LLM thought prose)
+        val label = targetLabel.trim()
+        if (label.isEmpty()) return RiskLevel.SAFE
+
         return when {
-            MONEY_WORDS.any { combined.contains(it) } -> RiskLevel.MONEY
-            DELETE_WORDS.any { combined.contains(it) } -> RiskLevel.DELETE
-            SECURITY_WORDS.any { combined.contains(it) } -> RiskLevel.SECURITY
-            SEND_WORDS.any { combined.contains(it) } &&
-                action.action in setOf("tap_node", "tap_xy", "double_tap") -> RiskLevel.EXTERNAL_SEND
+            MONEY_REGEX.containsMatchIn(label) -> RiskLevel.MONEY
+            DELETE_REGEX.containsMatchIn(label) -> RiskLevel.DELETE
+            SECURITY_REGEX.containsMatchIn(label) -> RiskLevel.SECURITY
+            SEND_REGEX.containsMatchIn(label) -> RiskLevel.EXTERNAL_SEND
             else -> RiskLevel.SAFE
         }
     }
 
-    fun requiresUserApproval(risk: RiskLevel): Boolean = risk != RiskLevel.SAFE
+    /**
+     * Checks whether this risk still requires asking the user, respecting their
+     * saved TrustPreferences ("once allowed, don't keep asking").
+     * MONEY & SECURITY always ask unless explicitly approved per action.
+     */
+    fun requiresUserApproval(
+        risk: RiskLevel,
+        packageName: String,
+        trustPrefs: TrustPreferences
+    ): Boolean {
+        if (risk == RiskLevel.SAFE) return false
+        if (risk == RiskLevel.MONEY || risk == RiskLevel.SECURITY) return true
+
+        val appTrusted = trustPrefs.isPackageTrusted(packageName)
+        return when (risk) {
+            RiskLevel.EXTERNAL_SEND -> !appTrusted && !trustPrefs.autoApproveSend.value
+            RiskLevel.DELETE -> !appTrusted && !trustPrefs.autoApproveDelete.value
+            else -> true
+        }
+    }
 
     class PendingGate<T> {
         @Volatile

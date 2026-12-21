@@ -31,7 +31,7 @@ data class VoiceUiState(
     val isSpeaking: Boolean = false,
     val liveSessionActive: Boolean = false,
     val speakReplies: Boolean = true,
-    val languageTag: String = "hi-IN",
+    val languageTag: String = "en-IN",
     val partialText: String = "",
     val lastHeard: String = "",
     val audioLevel: Float = 0f,
@@ -43,7 +43,8 @@ data class VoiceUiState(
  * - Tap-to-Talk (Push-to-Talk): single utterance capture, auto-stops
  * - Live Continuous Mode: hands-free listening loop with echo suppression during TTS
  *
- * Uses Android's built-in SpeechRecognizer (hi-IN / en-IN / en-US) and TextToSpeech.
+ * Defaults to clean English (en-IN) and automatically switches TTS voice to Hindi (hi-IN)
+ * whenever the reply text contains Devanagari characters.
  */
 class VoiceController(
     private val context: Context,
@@ -63,15 +64,13 @@ class VoiceController(
                 VoiceMode.valueOf(prefs.getString(KEY_MODE, VoiceMode.TAP.name) ?: VoiceMode.TAP.name)
             }.getOrDefault(VoiceMode.TAP),
             speakReplies = prefs.getBoolean(KEY_SPEAK, true),
-            languageTag = prefs.getString(KEY_LANG, "hi-IN") ?: "hi-IN"
+            languageTag = prefs.getString(KEY_LANG, "en-IN") ?: "en-IN"
         )
     )
     val state: StateFlow<VoiceUiState> = _state.asStateFlow()
 
     init {
-        mainHandler.post {
-            initTts()
-        }
+        mainHandler.post { initTts() }
     }
 
     private fun initTts() {
@@ -87,17 +86,13 @@ class VoiceController(
 
                         override fun onDone(utteranceId: String?) {
                             _state.update { it.copy(isSpeaking = false) }
-                            if (_state.value.liveSessionActive) {
-                                scheduleRestart(350L)
-                            }
+                            if (_state.value.liveSessionActive) scheduleRestart(350L)
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
                             _state.update { it.copy(isSpeaking = false) }
-                            if (_state.value.liveSessionActive) {
-                                scheduleRestart(500L)
-                            }
+                            if (_state.value.liveSessionActive) scheduleRestart(500L)
                         }
                     })
                 }
@@ -122,9 +117,7 @@ class VoiceController(
         prefs.edit().putString(KEY_MODE, mode.name).apply()
         val wasLive = _state.value.liveSessionActive
         _state.update { it.copy(mode = mode, errorText = "") }
-        if (mode == VoiceMode.TAP && wasLive) {
-            stopAll()
-        }
+        if (mode == VoiceMode.TAP && wasLive) stopAll()
     }
 
     fun setSpeakReplies(enabled: Boolean) {
@@ -139,11 +132,6 @@ class VoiceController(
         if (ttsReady) applyTtsLocale(tag)
     }
 
-    /**
-     * Toggles listening depending on active VoiceMode:
-     * - In TAP mode: starts/stops a single utterance
-     * - In LIVE mode: starts/stops the continuous hands-free loop
-     */
     fun toggleListening() {
         if (!hasAudioPermission()) {
             _state.update { it.copy(errorText = "Microphone permission needed") }
@@ -164,15 +152,6 @@ class VoiceController(
                 startRecognizer()
             }
         }
-    }
-
-    fun startSingleTapListen() {
-        if (!hasAudioPermission()) {
-            _state.update { it.copy(errorText = "Microphone permission needed") }
-            return
-        }
-        stopSpeaking()
-        startRecognizer()
     }
 
     fun stopAll() {
@@ -207,7 +186,12 @@ class VoiceController(
         if (clean.isEmpty()) return
 
         mainHandler.post {
-            // Suppress mic briefly so the app doesn't hear its own reply in Live mode
+            // Auto-match TTS voice locale to text script (Hindi Devanagari vs English)
+            val hasDevanagari = clean.any { it in '\u0900'..'\u097F' }
+            applyTtsLocale(if (hasDevanagari) "hi-IN" else _state.value.languageTag.let {
+                if (it == "hi-IN") "en-IN" else it
+            })
+
             if (_state.value.liveSessionActive && _state.value.isListening) {
                 restartRunnable?.let { mainHandler.removeCallbacks(it) }
                 destroyRecognizer()
@@ -242,7 +226,7 @@ class VoiceController(
                     it.copy(
                         isListening = false,
                         liveSessionActive = false,
-                        errorText = "Speech recognition service unavailable on this device"
+                        errorText = "Speech recognition unavailable"
                     )
                 }
                 return@post
@@ -279,17 +263,12 @@ class VoiceController(
                 override fun onError(error: Int) {
                     _state.update { it.copy(isListening = false, audioLevel = 0f) }
                     val msg = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH -> ""
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> ""
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Mic permission denied"
                         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Voice network error"
                         SpeechRecognizer.ERROR_AUDIO -> "Audio input error"
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> ""
                         else -> ""
                     }
-                    if (msg.isNotBlank()) {
-                        _state.update { it.copy(errorText = msg) }
-                    }
+                    if (msg.isNotBlank()) _state.update { it.copy(errorText = msg) }
 
                     val fatal = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
                     if (!fatal && _state.value.liveSessionActive) {
@@ -315,9 +294,7 @@ class VoiceController(
                         )
                     }
 
-                    if (heard.isNotBlank()) {
-                        onTranscriptReady(heard)
-                    }
+                    if (heard.isNotBlank()) onTranscriptReady(heard)
 
                     if (_state.value.liveSessionActive && !_state.value.isSpeaking) {
                         scheduleRestart(450L)
@@ -330,9 +307,7 @@ class VoiceController(
                         ?.firstOrNull()
                         ?.trim()
                         .orEmpty()
-                    if (part.isNotBlank()) {
-                        _state.update { it.copy(partialText = part) }
-                    }
+                    if (part.isNotBlank()) _state.update { it.copy(partialText = part) }
                 }
 
                 override fun onEvent(eventType: Int, params: Bundle?) {}

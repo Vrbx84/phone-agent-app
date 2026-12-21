@@ -55,7 +55,9 @@ import androidx.compose.ui.unit.sp
 import com.alam.phoneagent.PhoneAgentApp
 import com.alam.phoneagent.accessibility.AgentAccessibilityService
 import com.alam.phoneagent.agent.AgentMode
+import com.alam.phoneagent.agent.ApprovalDecision
 import com.alam.phoneagent.agent.LogKind
+import com.alam.phoneagent.agent.RiskLevel
 import com.alam.phoneagent.agent.VisionMode
 import com.alam.phoneagent.overlay.FloatingBubbleService
 import com.alam.phoneagent.ui.components.GlassCard
@@ -135,16 +137,16 @@ fun AgentTab(
     }
 
     val orbCaption = when {
-        state.pendingConfirmation != null -> "बोलें \"हाँ\" या \"नहीं\""
+        state.pendingConfirmation != null -> "Tap Allow, Always, or Deny"
         state.pendingQuestion != null -> state.pendingQuestion?.question.orEmpty()
         voice.isListening && voice.partialText.isNotBlank() -> "“${voice.partialText}”"
-        voice.isListening -> if (voice.mode == VoiceMode.LIVE) "लाइव सुन रहा हूँ…" else "बोलिए…"
-        voice.isSpeaking -> "बोल रहा हूँ…"
-        state.isPaused -> "पॉज़ — फिर शुरू करने के लिए Resume दबाएं"
-        state.isRunning -> "${state.statusText}"
-        voice.liveSessionActive -> "लाइव मोड चालू — कभी भी बोलें"
+        voice.isListening -> if (voice.mode == VoiceMode.LIVE) "Listening live…" else "Listening…"
+        voice.isSpeaking -> "Speaking…"
+        state.isPaused -> "Paused — tap Resume to continue"
+        state.isRunning -> state.statusText
+        voice.liveSessionActive -> "Live mode on — speak anytime"
         voice.errorText.isNotBlank() -> voice.errorText
-        else -> if (voice.mode == VoiceMode.LIVE) "लाइव वॉइस के लिए ऑर्ब टैप करें" else "बोलने के लिए ऑर्ब टैप करें"
+        else -> if (voice.mode == VoiceMode.LIVE) "Tap orb to start Live voice" else "Tap orb to speak"
     }
 
     val hasLogs = state.logs.isNotEmpty()
@@ -345,20 +347,28 @@ fun AgentTab(
                             fontSize = 13.sp
                         )
                         Text(pending.actionDescription, color = TextPrimary, fontSize = 12.sp)
-                        Text("${pending.packageName} · बोलें \"हाँ\" या \"नहीं\"", color = TextMuted, fontSize = 10.5.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("${pending.packageName} · Tap or say Allow / Always / Deny", color = TextMuted, fontSize = 10.5.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = { app.agentLoop.approvePending(false) },
+                                onClick = { app.agentLoop.decidePending(ApprovalDecision.DENY) },
                                 modifier = Modifier.weight(1f),
                                 border = BorderStroke(1.dp, StopRed),
                                 shape = RoundedCornerShape(999.dp)
-                            ) { Text("Deny", color = StopRed) }
+                            ) { Text("Deny", color = StopRed, fontSize = 12.sp) }
+                            if (pending.risk != RiskLevel.MONEY && pending.risk != RiskLevel.SECURITY) {
+                                Button(
+                                    onClick = { app.agentLoop.decidePending(ApprovalDecision.ALLOW_ALWAYS_APP) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
+                                ) { Text("Always", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                            }
                             Button(
-                                onClick = { app.agentLoop.approvePending(true) },
+                                onClick = { app.agentLoop.decidePending(ApprovalDecision.ALLOW_ONCE) },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(999.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = SafeGreen)
-                            ) { Text("Allow", color = Color.Black, fontWeight = FontWeight.Bold) }
+                            ) { Text("Allow", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                         }
                     }
                 }

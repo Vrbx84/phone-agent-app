@@ -187,7 +187,7 @@ private fun SetupSection(app: PhoneAgentApp) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Voice Language (Speech + TTS)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("hi-IN" to "हिंदी", "en-IN" to "English (IN)", "en-US" to "English (US)").forEach { (tag, label) ->
+                    listOf("en-IN" to "English (IN)", "en-US" to "English (US)", "hi-IN" to "Hindi").forEach { (tag, label) ->
                         GlassToggleChip(label, voice.languageTag == tag, AccentCyan) {
                             app.voiceController.setLanguage(tag)
                         }
@@ -277,20 +277,70 @@ private fun SetupSection(app: PhoneAgentApp) {
 private fun SafetySection(app: PhoneAgentApp) {
     val guardOn by app.targetAppGuard.isEnabled.collectAsState()
     val blocked by app.targetAppGuard.blockedPackages.collectAsState()
+    val autoSend by app.trustPreferences.autoApproveSend.collectAsState()
+    val autoDelete by app.trustPreferences.autoApproveDelete.collectAsState()
+    val trustedApps by app.trustPreferences.trustedPackages.collectAsState()
     var newPkg by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("TargetAppGuard", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                    Text("Auto-stops on banking, UPI & password apps", color = TextMuted, fontSize = 11.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("TargetAppGuard", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                        Text("Auto-stops on banking, UPI & password apps", color = TextMuted, fontSize = 11.sp)
+                    }
+                    Switch(checked = guardOn, onCheckedChange = { app.targetAppGuard.setEnabled(it) })
                 }
-                Switch(checked = guardOn, onCheckedChange = { app.targetAppGuard.setEnabled(it) })
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Approve Send / Share / Dial", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                        Text("Skip repeated prompts once you trust this mode", color = TextMuted, fontSize = 10.5.sp)
+                    }
+                    Switch(checked = autoSend, onCheckedChange = { app.trustPreferences.setAutoApproveSend(it) })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Approve Delete Actions", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                        Text("Payments, UPI & OTP still always ask", color = TextMuted, fontSize = 10.5.sp)
+                    }
+                    Switch(checked = autoDelete, onCheckedChange = { app.trustPreferences.setAutoApproveDelete(it) })
+                }
+            }
+        }
+
+        if (trustedApps.isNotEmpty()) {
+            GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = AccentCyan.copy(alpha = 0.4f), contentPadding = PaddingValues(11.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Trusted Apps (${trustedApps.size})", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    trustedApps.forEach { pkg ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(pkg, color = TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            Text(
+                                "Revoke",
+                                color = StopRed,
+                                fontSize = 10.5.sp,
+                                modifier = Modifier.clickable { app.trustPreferences.untrustPackage(pkg) }
+                            )
+                        }
+                    }
+                }
             }
         }
 

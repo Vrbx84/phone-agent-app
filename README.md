@@ -27,6 +27,8 @@ Plug in **any AI model or API** (OpenAI, Google Gemini, Anthropic Claude, OpenRo
   - **Adaptive Vision (`Off` / `Auto` / `On`):** In `Auto`, captures Set-of-Mark screenshots only when needed (unlabeled icons, stuck loop, or step 1) and auto-hides PhoneAgent's own bubble during capture.
   - **Smart Auto-Failover:** Automatically retries with your backup API profile if the primary model fails or hits `429`.
   - **`ask_user` Collaboration:** Asks you with option chips (touch or voice) instead of guessing when something is ambiguous.
+- **Default English UI + Multilingual Conversations:** Crisp English interface by default; speaks and replies automatically in the user's language (English, Hindi, or Hinglish).
+- **Zero-Friction One-Time Approvals:** Floating **Deny / Always / Allow** overlay card pops up right over the active app (no backing out!), whole-word matching eliminates false positives, and optional Trust Mode remembers approved apps & categories.
 - **Zero-Token Saved Routines & History**
   - Record successful `Do Mode` runs, save as a **Routine**, and replay instantly with **zero LLM tokens** (auto self-heals via AI if a screen changes!).
 - **Do Mode vs Show Mode**

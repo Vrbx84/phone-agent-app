@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhoneAgent</string>
+    <string name="accessibility_service_label">PhoneAgent Automation Control</string>
+    <string name="accessibility_service_description">Enables user-initiated screen reading, visual guidance (Show mode), and tap/scroll/type automation (Do mode) without root. Blocked automatically on banking and UPI apps.</string>
+</resources>

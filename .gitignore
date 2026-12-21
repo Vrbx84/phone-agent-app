@@ -1,0 +1,17 @@
+.gradle/
+build/
+app/build/
+.idea/
+*.iml
+local.properties
+.DS_Store
+
+# Signing keys & build outputs (never commit!)
+*.keystore
+*.jks
+debug.keystore
+release.keystore
+keystore.properties
+*.apk
+*.aab
+*.part

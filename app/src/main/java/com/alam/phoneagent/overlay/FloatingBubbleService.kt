@@ -453,20 +453,47 @@ class FloatingBubbleService : Service() {
             })
             card.addView(row)
         } else if (question != null) {
-            card.addView(TextView(this).apply {
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, (8 * d).toInt())
+            }
+            topRow.addView(TextView(this).apply {
                 text = question.question.take(140)
                 setTextColor(Color.WHITE)
                 textSize = 12.5f
-                setPadding(0, 0, 0, (8 * d).toInt())
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
-            if (question.options.isNotEmpty()) {
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                question.options.take(3).forEach { opt ->
-                    row.addView(makeOverlayBtn(opt.take(16), Color.rgb(6, 182, 212), d) {
-                        app.agentLoop.answerQuestion(opt)
-                    })
+            topRow.addView(TextView(this).apply {
+                text = "✕"
+                setTextColor(Color.rgb(226, 232, 240))
+                textSize = 12f
+                gravity = Gravity.CENTER
+                val size = (26 * d).toInt()
+                layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                    leftMargin = (8 * d).toInt()
                 }
-                card.addView(row)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(210, 51, 65, 85))
+                }
+                setOnClickListener { app.agentLoop.cancelQuestion() }
+            })
+            card.addView(topRow)
+            if (question.options.isNotEmpty()) {
+                val filteredOpts = question.options.filterNot {
+                    val low = it.lowercase()
+                    low.contains("naam bata") || low.contains("type here") || low.contains("name here")
+                }
+                if (filteredOpts.isNotEmpty()) {
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    filteredOpts.take(3).forEach { opt ->
+                        row.addView(makeOverlayBtn(opt.take(16), Color.rgb(6, 182, 212), d) {
+                            app.agentLoop.answerQuestion(opt)
+                        })
+                    }
+                    card.addView(row)
+                }
             }
         }
 
@@ -478,7 +505,8 @@ class FloatingBubbleService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = (72 * d).toInt()
+            // Lift above bottom navigation bars (Phone Keypad/Recents, YouTube tabs)
+            y = (104 * d).toInt()
         }
 
         runCatching {

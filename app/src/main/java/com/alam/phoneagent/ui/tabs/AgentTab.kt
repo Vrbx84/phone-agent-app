@@ -192,7 +192,7 @@ fun AgentTab(
         state.isPaused -> "Paused — tap Resume to continue"
         state.isRunning -> state.statusText
         voice.mediaStandby -> "Media Standby — tap mic to talk"
-        voice.isVadStandby -> "Live Standby (silent) — just speak"
+        voice.isVadStandby -> if (voice.lastHeard.isNotBlank()) "Live Standby · Last: “${voice.lastHeard.take(26)}”" else "Live Standby (silent) — just speak"
         voice.liveSessionActive -> "Live mode ON — speak anytime"
         voice.errorText.isNotBlank() -> voice.errorText
         else -> if (voice.mode == VoiceMode.LIVE) "Tap orb to start Live voice" else "Tap orb to speak"
@@ -519,14 +519,31 @@ fun AgentTab(
                     contentPadding = PaddingValues(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Agent Needs Input", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Agent Needs Input", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            Text(
+                                "✕ Cancel",
+                                color = StopRed,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { app.agentLoop.cancelQuestion() }
+                            )
+                        }
                         Text(q.question, color = TextPrimary, fontSize = 12.5.sp)
-                        if (q.options.isNotEmpty()) {
+                        val realOpts = q.options.filterNot {
+                            val l = it.lowercase()
+                            l.contains("naam bata") || l.contains("type here") || l.contains("name here")
+                        }
+                        if (realOpts.isNotEmpty()) {
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                q.options.forEach { opt ->
+                                realOpts.forEach { opt ->
                                     GlassToggleChip(opt, false, AccentCyan) {
                                         app.agentLoop.answerQuestion(opt)
                                     }

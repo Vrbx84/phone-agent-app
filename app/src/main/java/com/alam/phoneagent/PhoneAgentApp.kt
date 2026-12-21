@@ -82,10 +82,13 @@ class PhoneAgentApp : Application() {
         if (clean.isEmpty()) return
         val low = clean.lowercase()
 
-        // 1. Instant Stop commands
+        // 1. Instant Stop / Dismiss commands (also dismisses stuck ask_user card!)
         if (STOP_WORDS.any { low == it || low.startsWith("$it ") }) {
+            if (agentLoop.uiState.value.pendingQuestion != null) {
+                agentLoop.cancelQuestion()
+            }
             if (agentLoop.uiState.value.isRunning) agentLoop.stop("OK")
-            if (voiceController.state.value.liveSessionActive) voiceController.stopAll()
+            else if (voiceController.state.value.liveSessionActive) voiceController.stopAll()
             return
         }
 
@@ -169,20 +172,28 @@ class PhoneAgentApp : Application() {
 
     companion object {
         private val STOP_WORDS = listOf(
-            "stop", "cancel", "halt", "abort",
-            "ruko", "ruk jao", "band karo", "bas karo",
-            "रुको", "रुक जाओ", "बंद करो", "बस करो"
+            "stop", "cancel", "halt", "abort", "dismiss", "close", "quit", "never mind", "nevermind", "nothing",
+            "ruko", "ruk jao", "ruk", "band karo", "band kar do", "bas karo", "bas",
+            "chhod do", "chhodo", "rehne do", "hata do", "hatao", "kuch nahi", "nahi chahiye", "mat karo",
+            "रुको", "रुक जाओ", "रुक", "बंद करो", "बंद कर दो", "बस करो", "बस",
+            "छोड़ दो", "छोड़ो", "रहने दो", "हटा दो", "हटाओ", "कुछ नहीं", "नहीं चाहिए",
+            "कैंसल", "कैंसिल", "बंद", "मत करो"
         )
-        private val PAUSE_WORDS = listOf("pause", "hold on", "wait", "पॉज़", "रोको")
-        private val RESUME_WORDS = listOf("resume", "continue", "chalu karo", "आगे बढ़ो", "शुरू")
+        private val PAUSE_WORDS = listOf(
+            "pause", "hold on", "wait", "thoda ruko", "ek minute", "पॉज़", "रोको", "थोड़ा रुको", "रुक थोड़ी देर"
+        )
+        private val RESUME_WORDS = listOf(
+            "resume", "continue", "chalu karo", "chalte raho", "aage badho", "आगे बढ़ो", "चलते रहो", "शुरू", "चालू करो"
+        )
         private val ALWAYS_WORDS = listOf("always", "hamesha", "हमेशा")
         private val ALLOW_WORDS = listOf(
-            "allow", "approve", "confirm", "yes", "ok", "haan", "han", "kar do", "theek hai",
-            "हाँ", "हां", "कर दो", "ठीक है", "अनुमति"
+            "allow", "approve", "confirm", "yes", "ok", "okay", "go ahead", "haan", "han", "hanji", "haan ji",
+            "bilkul", "kar do", "theek hai", "sahi hai",
+            "हाँ", "हां", "जी हाँ", "जी हां", "बिल्कुल", "बिलकुल", "कर दो", "ठीक है", "सही है", "अनुमति", "अलाउ"
         )
         private val DENY_WORDS = listOf(
-            "deny", "reject", "no", "cancel", "nahi", "mat karo",
-            "नहीं", "मत करो", "रद्द"
+            "deny", "reject", "no", "cancel", "nahi", "mat karo", "mat karna", "mana",
+            "नहीं", "मत करो", "मत करना", "मना", "रद्द", "रद्द करो", "डिनाई"
         )
     }
 }

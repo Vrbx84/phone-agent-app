@@ -119,7 +119,7 @@ class UniversalLlmClient {
                                 "text",
                                 "Transcribe only the exact spoken words in English, Hindi, or Hinglish. " +
                                     "Output ONLY the spoken transcript, no quotes or commentary. " +
-                                    "If there is only noise or silence, output empty."
+                                    "If there is only silence, breathing, tapping, or faint background noise, return strictly empty string."
                             )
                         )
                         put(

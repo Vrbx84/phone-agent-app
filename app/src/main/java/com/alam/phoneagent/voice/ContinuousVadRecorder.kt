@@ -281,13 +281,13 @@ class ContinuousVadRecorder(
         private const val SAMPLE_RATE = 16_000
         private const val FRAME_SAMPLES = 320 // 20ms per frame
         private const val PRE_ROLL_FRAMES = 25 // 500ms pre-roll (never clips first word!)
-        private const val TRIGGER_FRAMES = 3 // 60ms sustained speech to trigger
+        private const val TRIGGER_FRAMES = 4 // 80ms sustained speech to trigger (cuts bumps/clicks)
         private const val END_SILENCE_FRAMES = 32 // 640ms pause ends command crisply
-        private const val MIN_VOICED_FRAMES = 9 // ~180ms minimum real speech
+        private const val MIN_VOICED_FRAMES = 12 // ~240ms minimum real speech
         private const val MAX_UTTERANCE_FRAMES = 400 // 8s max command length
-        private const val MIN_NOISE_FLOOR = 100.0
+        private const val MIN_NOISE_FLOOR = 110.0
         private const val MAX_NOISE_FLOOR = 950.0
-        private const val MIN_START_RMS = 460.0
-        private const val MIN_KEEP_RMS = 320.0
+        private const val MIN_START_RMS = 540.0
+        private const val MIN_KEEP_RMS = 350.0
     }
 }

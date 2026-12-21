@@ -432,20 +432,23 @@ class VoiceController(
     }
 
     private fun deliverTranscript(heard: String) {
+        val cleaned = heard.trim().replace(Regex("^[.,!?।\"'`~-]+|[.,!?।\"'`~-]+$"), "").trim()
+        val norm = cleaned.lowercase()
+        // Filter out empty, 1-char noise, and common silence hallucinations from Whisper/Gemini
+        if (norm.length < 2 || norm in PHANTOM_TRANSCRIPTS) return
         val now = System.currentTimeMillis()
-        val norm = heard.trim().lowercase()
         // Dedupe identical back-to-back phrases within 650ms so scroll never double-fires
         if (norm == lastTranscriptText && (now - lastTranscriptMs) < 650L) return
         lastTranscriptText = norm
         lastTranscriptMs = now
         _state.update {
             it.copy(
-                lastHeard = heard,
+                lastHeard = cleaned,
                 partialText = "",
                 errorText = ""
             )
         }
-        mainHandler.post { onTranscriptReady(heard) }
+        mainHandler.post { onTranscriptReady(cleaned) }
     }
 
     // -------------------------------------------------------------------------
@@ -651,6 +654,12 @@ class VoiceController(
         private const val KEY_SPEAK = "speak_replies"
         private const val KEY_LANG = "voice_lang"
         private const val MIN_RECREATE_COOLDOWN_MS = 380L
+        private val PHANTOM_TRANSCRIPTS = setOf(
+            "thank you", "thanks", "thanks for watching", "thank you for watching",
+            "subscribe", "please subscribe", "bye", "silence", "empty", "none",
+            "you", "uh", "um", "hm", "hmm", "ah", "oh", "noise",
+            "धन्यवाद", "शुक्रिया", "अलविदा", "सदस्यता लें"
+        )
 
         val MEDIA_PACKAGES: Set<String> = setOf(
             "com.google.android.youtube",

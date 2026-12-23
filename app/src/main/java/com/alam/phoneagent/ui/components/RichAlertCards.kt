@@ -25,24 +25,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alam.phoneagent.ui.theme.*
 
 // ============================================================
 // RichAlertCard — Safety warnings, permission requests, integrity status
 // ============================================================
-
-// Inline color constants to avoid duplicate symbol conflicts across theme files
-val AG_WarnAmber = Color(0xFFF59E0B)
-val AG_StopRed = Color(0xFFEF4444)
-val AG_SafeGreen = Color(0xFF10B981)
-val AG_InfoBlue = Color(0xFF3B82F6)
-val AG_AccentViolet = Color(0xFF8B5CF6)
-val AG_BgSurfaceSoft = Color(0x9916213C)
-val AG_Border = Color(0xFF1E293B)
-val AG_CardDark = Color(0xFF0F172A)
-val AG_TextPrimary = Color(0xFFF8FAFC)
-val AG_TextSecondary = Color(0xFFCBD5E1)
-val AG_TextMuted = Color(0xFF94A3B8)
-val AG_TextOnAccent = Color.Black
 
 @Composable
 fun RichAlertCard(

@@ -8,8 +8,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import android.compose.ui.graphics.Color
-import android/x.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
 // ============================================================
 // Antigravity UI Theme — Cosmic Dark + Liquid Glass
@@ -25,7 +25,7 @@ import android/x.compose.ui.unit.dp
 // AG_CardDark, AG_CardBorder, AG_CardHover,
 // AG_ChatUserBubble, AG_ChatUserBorder, AG_ChatAssistantBubble, AG_ChatAssistantBorder, AG_ChatTimestamp
 
-// =============================================================
+// ============================================================
 // Theme Composable
 // ============================================================
 
@@ -41,7 +41,8 @@ private val AntigravityColors = darkColorScheme(
     onSecondary = AG_TextOnAccent,
     onBackground = AG_TextPrimary,
     onSurface = AG_TextPrimary,
-    onSurfaceVariant = AG_TextSecondary)
+    onSurfaceVariant = AG_TextSecondary
+)
 
 @Composable
 fun AntigravityTheme(content: @Composable () -> Unit) {

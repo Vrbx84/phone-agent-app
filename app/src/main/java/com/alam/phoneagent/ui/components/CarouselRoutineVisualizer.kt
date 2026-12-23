@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
+import com.alam.phoneagent.ui.theme.*
 
 // ============================================================
 // CarouselRoutineVisualizer — Step-by-step routine slides
@@ -53,7 +54,7 @@ fun CarouselRoutineVisualizer(
     onEdit: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var currentPage by remember { mutableStateOf(0) }
+    var currentPage by remember { mutableStateOf<Int>(0) }
     val scope = rememberCoroutineScope()
 
     Box(

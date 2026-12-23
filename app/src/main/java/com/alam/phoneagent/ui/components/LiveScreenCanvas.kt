@@ -1,6 +1,8 @@
 package com.alam.phoneagent.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +15,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,7 +34,23 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.alam.phoneagent.ui.theme.*
+
+val AG_TextPrimary = Color(0xFFF8FAFC)
+val AG_TextSecondary = Color(0xFFCBD5E1)
+val AG_TextMuted = Color(0xFF94A3B8)
+val AG_AccentCyan = Color(0xFF06B6D4)
+val AG_AccentViolet = Color(0xFF8B5CF6)
+val AG_AccentBlue = Color(0xFF3B82F6)
+val AG_SafeGreen = Color(0xFF10B981)
+val AG_StopRed = Color(0xFFEF4444)
+val AG_WarnAmber = Color(0xFFF59E0B)
+val AG_InfoBlue = Color(0xFF3B82F6)
+val AG_BgDark = Color(0xFF02040A)
+val AG_BgSurfaceSoft = Color(0x9916213C)
+val AG_Border = Color(0xFF1E293B)
+val AG_BorderGlow = Color(0x4D38BDF8)
+val AG_CardDark = Color(0xFF0F172A)
+val AG_TextOnAccent = Color.Black
 
 // ============================================================
 // LiveScreenCanvas — Overlay showing captured screen with Set-of-Mark
@@ -57,7 +80,8 @@ fun LiveScreenCanvas(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .antigravityCard()
+            .background(AG_CardDark)
+            .border(1.dp, AG_Border, RoundedCornerShape(20.dp))
             .padding(horizontal = 4.dp, vertical = 8.dp)
             .clickable(onClick = { /* Dismiss or reset */ })
     ) {
@@ -258,7 +282,9 @@ fun GenWidget(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 8.dp)
-                            .antigravityGlass()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(AG_BgSurfaceSoft)
+                            .border(1.dp, AG_Border, RoundedCornerShape(20.dp))
                             .clickable(onClick = { item.onToggle?.invoke() })
                     ) {
                         Text(
@@ -307,7 +333,9 @@ fun GenWidget(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(120.dp)
-                            .antigravityGlass()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(AG_BgSurfaceSoft)
+                            .border(1.dp, AG_Border, RoundedCornerShape(20.dp))
                     ) {
                         Text(
                             text = "🖼 Image placeholder",

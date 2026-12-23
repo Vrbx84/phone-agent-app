@@ -35,43 +35,18 @@ fun RichAlertCard(
     onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val (bgColor, borderColor, iconColor, iconText) = when (alertType) {
-        AlertType.Warning -> Pair(
-            AG_WarnAmber.copy(alpha = 0.15f),
-            AG_WarnAmber,
-            AG_WarnAmber,
-            "⚠"
-        )
-        AlertType.Error -> Pair(
-            AG_StopRed.copy(alpha = 0.15f),
-            AG_StopRed,
-            AG_StopRed,
-            "✕"
-        )
-        AlertType.Success -> Pair(
-            AG_SafeGreen.copy(alpha = 0.15f),
-            AG_SafeGreen,
-            AG_SafeGreen,
-            "✓"
-        )
-        AlertType.Info -> Pair(
-            AG_InfoBlue.copy(alpha = 0.15f),
-            AG_InfoBlue,
-            AG_InfoBlue,
-            "ℹ"
-        )
-        AlertType.Security -> Pair(
-            AG_AccentViolet.copy(alpha = 0.15f),
-            AG_AccentViolet,
-            AG_AccentViolet,
-            "🔒"
-        )
+    val colors = when (alertType) {
+        AlertType.Warning -> AlertColors(AG_WarnAmber.copy(alpha = 0.15f), AG_WarnAmber, AG_WarnAmber, "⚠")
+        AlertType.Error -> AlertColors(AG_StopRed.copy(alpha = 0.15f), AG_StopRed, AG_StopRed, "✕")
+        AlertType.Success -> AlertColors(AG_SafeGreen.copy(alpha = 0.15f), AG_SafeGreen, AG_SafeGreen, "✓")
+        AlertType.Info -> AlertColors(AG_InfoBlue.copy(alpha = 0.15f), AG_InfoBlue, AG_InfoBlue, "ℹ")
+        AlertType.Security -> AlertColors(AG_AccentViolet.copy(alpha = 0.15f), AG_AccentViolet, AG_AccentViolet, "🔒")
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .antigravityCard(accent = borderColor, selected = true)
+            .antigravityCard(accent = colors.borderColor, selected = true)
             .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
         Column(
@@ -91,8 +66,8 @@ fun RichAlertCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = iconText,
-                        color = iconColor,
+                        text = colors.iconText,
+                        color = colors.iconColor,
                         fontSize = 20.sp
                     )
                     Text(
@@ -141,7 +116,7 @@ fun RichAlertCard(
                         onClick = primaryAction,
                         shape = RoundedCornerShape(999.dp),
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = borderColor,
+                            containerColor = colors.borderColor,
                             contentColor = AG_TextOnAccent
                         ),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
@@ -352,3 +327,14 @@ private fun IntegrityRow(label: String, passed: Boolean, detail: String) {
 enum class AlertType {
     Info, Warning, Error, Success, Security
 }
+
+// ============================================================
+// AlertColors data class (replaces Pair destructuring)
+// ============================================================
+
+data class AlertColors(
+    val bgColor: Color,
+    val borderColor: Color,
+    val iconColor: Color,
+    val iconText: String
+)

@@ -21,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,7 +76,7 @@ fun CarouselRoutineVisualizer(
                     text = "Routine Execution Plan",
                     color = AG_TextPrimary,
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                 )
                 Row(
                     modifier = Modifier,
@@ -140,14 +141,14 @@ fun CarouselRoutineVisualizer(
                                 text = "Step ${currentPage + 1} / ${steps.size}",
                                 color = AG_TextMuted,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
                             )
                             if (step.isCompleted) {
                                 Text(
                                     text = "✓ Done",
                                     color = AG_SafeGreen,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                                 )
                             }
                         }
@@ -156,7 +157,7 @@ fun CarouselRoutineVisualizer(
                             text = step.title,
                             color = AG_TextPrimary,
                             fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                         )
 
                         if (step.description.isNotEmpty()) {
@@ -177,7 +178,7 @@ fun CarouselRoutineVisualizer(
                                     text = "Target: ${step.targetApp}",
                                     color = AG_AccentCyan,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
                                 )
                                 StatusPill(
                                     text = step.actionType,
@@ -259,7 +260,7 @@ fun StatusPill(
             text = text,
             color = color,
             fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }

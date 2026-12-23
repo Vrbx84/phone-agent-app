@@ -1,9 +1,14 @@
 package com.alam.phoneagent.ui.theme
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
 // ============================================================
 // Antigravity UI Theme — Cosmic Dark + Liquid Glass
@@ -83,12 +88,6 @@ fun AntigravityTheme(content: @Composable () -> Unit) {
 // ============================================================
 // Helper extension: glass surface modifier
 // ============================================================
-
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 
 fun Modifier.antigravityGlass(
     borderColor: Color = AG_Border,

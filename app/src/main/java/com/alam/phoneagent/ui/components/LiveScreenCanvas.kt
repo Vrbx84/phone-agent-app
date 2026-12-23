@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,13 +76,13 @@ fun LiveScreenCanvas(
                     text = "Live Screen Canvas",
                     color = AG_TextPrimary,
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                 )
                 Row(
                     modifier = Modifier,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TextButton(onClick = { zoom = 1f; panOffset = Offset.Zero }) {
+                    androidx.compose.material3.TextButton(onClick = { zoom = 1f; panOffset = Offset.Zero }) {
                         Text(text = "Reset", color = AG_TextMuted, fontSize = 12.sp)
                     }
                 }
@@ -141,7 +142,7 @@ fun LiveScreenCanvas(
                             style = androidx.compose.ui.text.TextStyle(
                                 fontSize = 10.sp,
                                 color = Color.Black,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                             )
                         )
 
@@ -161,7 +162,7 @@ fun LiveScreenCanvas(
                             style = androidx.compose.ui.text.TextStyle(
                                 fontSize = 10.sp,
                                 color = markColor,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
                             )
                         )
                     }
@@ -233,7 +234,7 @@ fun GenWidget(
                             text = item.title,
                             color = AG_TextSecondary,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                             modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
                         )
                     }
@@ -285,7 +286,7 @@ fun GenWidget(
                             contentColor = AG_TextOnAccent
                         )
                     ) {
-                        Text(text = item.title ?: "Action", color = AG_TextOnAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(text = item.title ?: "Action", color = AG_TextOnAccent, fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                     }
                 }
                 GenWidgetType.Divider -> {

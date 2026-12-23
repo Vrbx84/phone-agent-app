@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -98,10 +98,10 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
         }
     }
 
-    var chatInput by remember { mutableStateOf<String>("") }
+    var chatInput by remember { mutableStateOf("") }
     var messages by remember { mutableStateListOf<ChatMessage>() }
-    var showSidebar by remember { mutableStateOf<Boolean>(false) }
-    var selectedSidebarItem by remember { mutableStateOf<Int>(0) }
+    var showSidebar by remember { mutableStateOf(false) }
+    var selectedSidebarItem by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         if (messages.isEmpty()) {
@@ -264,7 +264,7 @@ private fun ChatBubble(
                 .background(bubbleColor)
                 .border(1.dp, if (isUser) AG_AccentCyan else Color(0xFF1E293B), RoundedCornerShape(20.dp))
                 .padding(horizontal = 14.dp, vertical = 10.dp)
-                .clickable(onClick = null)
+                .clickable { }
         ) {
             Text(
                 text = message,

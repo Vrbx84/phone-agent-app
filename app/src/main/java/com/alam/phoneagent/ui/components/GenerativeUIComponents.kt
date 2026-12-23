@@ -13,10 +13,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,7 +91,7 @@ fun SlashCommandBar(
     modifier: Modifier = Modifier
 ) {
     var showSuggestions by remember { mutableStateOf(command.startsWith("/")) }
-    var filteredSuggestions by remember { mutableStateOf(suggestions) }
+    var filteredSuggestions by remember { mutableStateOf<List<String>>(suggestions) }
 
     // Simple filtering: show suggestions that start with the typed prefix
     val prefix = command.removePrefix("/")
@@ -154,7 +159,7 @@ fun SlashCommandBar(
                     .antigravityGlass()
                     .padding(horizontal = 4.dp)
             ) {
-                filteredSuggestions.take(5).forEach { suggestion ->
+                filteredSuggestions.take(5).forEach { suggestion: String ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -342,20 +347,16 @@ fun StatusCard(
 // Glow modifier helper
 // ============================================================
 
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.unit.dp
-
 private fun Modifier.antigravityGlow(color: Color): Modifier = this.drawWithCache {
-    val glowBrush = androidx.compose.ui.graphics.Brush.radialGradient(
+    val glowBrush = Brush.radialGradient(
         colors = listOf(color, Color.Transparent),
-        center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f),
+        center = Offset(size.width / 2f, size.height / 2f),
         radius = 20f
     )
     onDrawBehind {
         drawCircle(
             brush = glowBrush,
-            center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f),
+            center = Offset(size.width / 2f, size.height / 2f),
             radius = 20f
         )
     }

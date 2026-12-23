@@ -31,8 +31,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.material3.Icons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -95,10 +96,10 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
         }
     }
 
-    var chatInput by remember { mutableStateOf("") }
+    var chatInput by remember { mutableStateOf<String>("") }
     var messages by remember { mutableStateListOf<ChatMessage>() }
-    var showSidebar by remember { mutableStateOf(false) }
-    var selectedSidebarItem by remember { mutableStateOf(0) }
+    var showSidebar by remember { mutableStateOf<Boolean>(false) }
+    var selectedSidebarItem by remember { mutableStateOf<Int>(0) }
 
     LaunchedEffect(Unit) {
         if (messages.isEmpty()) {
@@ -331,7 +332,7 @@ fun SlashCommandBar(
                         enabled = command.isNotBlank()
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Send,
+                            imageVector = Send,
                             contentDescription = "Send command",
                             tint = if (command.isNotBlank()) AG_AccentCyan else AG_TextMuted
                         )

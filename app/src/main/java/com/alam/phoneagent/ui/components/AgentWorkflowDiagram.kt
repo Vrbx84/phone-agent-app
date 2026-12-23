@@ -20,13 +20,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.alam.phoneagent.ui.theme.*
+
+val AG_TextPrimary = Color(0xFFF8FAFC)
+val AG_TextSecondary = Color(0xFFCBD5E1)
+val AG_TextMuted = Color(0xFF94A3B8)
+val AG_AccentCyan = Color(0xFF06B6D4)
+val AG_AccentViolet = Color(0xFF8B5CF6)
+val AG_AccentBlue = Color(0xFF3B82F6)
+val AG_SafeGreen = Color(0xFF10B981)
+val AG_StopRed = Color(0xFFEF4444)
+val AG_WarnAmber = Color(0xFFF59E0B)
+val AG_AccentIndigo = Color(0xFF6366F1)
+val AG_CardDark = Color(0xFF0F172A)
+val AG_Border = Color(0xFF1E293B)
 
 // ============================================================
 // AgentWorkflowDiagram — Mermaid-style agent loop visualization
@@ -80,7 +94,8 @@ fun AgentWorkflowDiagram(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .antigravityCard(accent = AG_AccentViolet)
+            .background(AG_CardDark)
+            .border(1.dp, AG_Border, RoundedCornerShape(20.dp))
             .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
         Column(
@@ -165,7 +180,7 @@ fun AgentWorkflowDiagram(
                         text = node.label,
                         x = node.x - (node.label.length * 3f),
                         y = node.y + 4f,
-                        style = androidx.compose.ui.text.TextStyle(
+                        style = TextStyle(
                             fontSize = 10.sp,
                             color = AG_TextPrimary,
                             fontWeight = FontWeight.Medium

@@ -3,6 +3,7 @@ package com.alam.phoneagent.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,14 +22,27 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.alam.phoneagent.ui.theme.*
+import androidx.compose.ui.text.font.FontWeight
+
+val AG_TextPrimary = Color(0xFFF8FAFC)
+val AG_TextSecondary = Color(0xFFCBD5E1)
+val AG_TextMuted = Color(0xFF94A3B8)
+val AG_AccentCyan = Color(0xFF06B6D4)
+val AG_AccentBlue = Color(0xFF3B82F6)
+val AG_AccentViolet = Color(0xFF8B5CF6)
+val AG_AccentIndigo = Color(0xFF6366F1)
+val AG_SafeGreen = Color(0xFF10B981)
+val AG_WarnAmber = Color(0xFFF59E0B)
+val AG_CardDark = Color(0xFF0F172A)
+val AG_BgDark = Color(0xFF02040A)
+val AG_Border = Color(0xFF1E293B)
 
 // ============================================================
 // CarouselRoutineVisualizer — Step-by-step routine slides
@@ -52,13 +66,14 @@ fun CarouselRoutineVisualizer(
     onEdit: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var currentPage by remember { mutableIntStateOf(0) }
+    var currentPage by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .antigravityCard()
+            .background(AG_CardDark)
+            .border(1.dp, AG_Border, RoundedCornerShape(20.dp))
             .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
         Column(
@@ -76,7 +91,7 @@ fun CarouselRoutineVisualizer(
                     text = "Routine Execution Plan",
                     color = AG_TextPrimary,
                     fontSize = 16.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                    fontWeight = FontWeight.Bold
                 )
                 Row(
                     modifier = Modifier,
@@ -124,7 +139,8 @@ fun CarouselRoutineVisualizer(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .antigravityGlass(borderColor = if (step.isCompleted) AG_SafeGreen else AG_Border)
+                        .background(AG_CardDark.copy(alpha = 0.8f))
+                        .border(1.dp, if (step.isCompleted) AG_SafeGreen else AG_Border, RoundedCornerShape(20.dp))
                         .padding(horizontal = 16.dp, vertical = 16.dp)
                         .clickable(onClick = { onStepClick?.invoke(step) })
                 ) {
@@ -141,14 +157,14 @@ fun CarouselRoutineVisualizer(
                                 text = "Step ${currentPage + 1} / ${steps.size}",
                                 color = AG_TextMuted,
                                 fontSize = 11.sp,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                                fontWeight = FontWeight.Medium
                             )
                             if (step.isCompleted) {
                                 Text(
                                     text = "✓ Done",
                                     color = AG_SafeGreen,
                                     fontSize = 11.sp,
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -157,7 +173,7 @@ fun CarouselRoutineVisualizer(
                             text = step.title,
                             color = AG_TextPrimary,
                             fontSize = 16.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                            fontWeight = FontWeight.Bold
                         )
 
                         if (step.description.isNotEmpty()) {
@@ -178,9 +194,9 @@ fun CarouselRoutineVisualizer(
                                     text = "Target: ${step.targetApp}",
                                     color = AG_AccentCyan,
                                     fontSize = 12.sp,
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                                    fontWeight = FontWeight.Medium
                                 )
-                                StatusPill(
+                                CarouselStatusPill(
                                     text = step.actionType,
                                     color = when (step.actionType.uppercase()) {
                                         "CLICK" -> AG_AccentBlue
@@ -241,11 +257,11 @@ fun CarouselRoutineVisualizer(
 }
 
 // ============================================================
-// StatusPill (extended for carousel)
+// CarouselStatusPill (renamed to avoid overload ambiguity)
 // ============================================================
 
 @Composable
-fun StatusPill(
+fun CarouselStatusPill(
     text: String,
     color: Color,
     modifier: Modifier = Modifier
@@ -260,7 +276,7 @@ fun StatusPill(
             text = text,
             color = color,
             fontSize = 10.5.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }

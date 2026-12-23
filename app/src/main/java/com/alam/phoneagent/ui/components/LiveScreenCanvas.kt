@@ -1,0 +1,324 @@
+package com.alam.phoneagent.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.alam.phoneagent.ui.theme.*
+
+// ============================================================
+// LiveScreenCanvas — Overlay showing captured screen with Set-of-Mark
+// ============================================================
+
+data class ScreenElement(
+    val id: Int,
+    val label: String,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val elementType: String // "BUTTON", "TEXT", "INPUT", "IMAGE", "LINK"
+)
+
+@Composable
+fun LiveScreenCanvas(
+    screenBitmap: androidx.compose.ui.graphics.ImageBitmap? = null,
+    elements: List<ScreenElement> = emptyList(),
+    highlightedElementId: Int? = null,
+    onElementClick: ((ScreenElement) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .antigravityCard()
+            .padding(horizontal = 4.dp, vertical = 8.dp)
+            .clickable(onClick = { /* Dismiss or reset */ })
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Live Screen Canvas",
+                    color = AG_TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(onClick = { zoom = 1f; panOffset = Offset.Zero }) {
+                        Text(text = "Reset", color = AG_TextMuted, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(8.dp))
+
+            // Canvas area
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .antigravityGlass(borderColor = AG_Border)
+            ) {
+                Canvas(
+                    modifier = Modifier.fillMaxSize(),
+                    onSizeChange = { }
+                ) {
+                    // Draw screen background (placeholder if no bitmap)
+                    if (screenBitmap == null) {
+                        drawRect(
+                            color = AG_BgDark,
+                            size = size
+                        )
+                        drawText(
+                            text = "No screen capture available",
+                            x = size.width / 2f - 60f,
+                            y = size.height / 2f,
+                            style = androidx.compose.ui.text.TextStyle(
+                                fontSize = 14.sp,
+                                color = AG_TextMuted
+                            )
+                        )
+                    } else {
+                        // Draw the screen bitmap (scaled)
+                        drawImage(
+                            image = screenBitmap,
+                            size = Size(size.width, size.height),
+                            alignment = Alignment.Center
+                        )
+                    }
+
+                    // Draw Set-of-Mark elements
+                    elements.forEach { element ->
+                        val isHighlighted = highlightedElementId == element.id
+                        val markColor = if (isHighlighted) AG_AccentCyan else AG_AccentViolet
+
+                        // Draw numbered badge
+                        drawCircle(
+                            color = markColor,
+                            center = Offset(element.x, element.y - element.height / 2f - 10f),
+                            radius = 12f
+                        )
+                        drawText(
+                            text = element.id.toString(),
+                            x = element.x - 4f,
+                            y = element.y - element.height / 2f - 6f,
+                            style = androidx.compose.ui.text.TextStyle(
+                                fontSize = 10.sp,
+                                color = Color.Black,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+
+                        // Draw bounding box
+                        drawRect(
+                            color = markColor.copy(alpha = 0.3f),
+                            topLeft = Offset(element.x - element.width / 2f, element.y - element.height / 2f),
+                            size = Size(element.width, element.height),
+                            style = Stroke(width = if (isHighlighted) 3f else 2f)
+                        )
+
+                        // Draw label
+                        drawText(
+                            text = element.label,
+                            x = element.x - element.width / 2f,
+                            y = element.y - element.height / 2f - 20f,
+                            style = androidx.compose.ui.text.TextStyle(
+                                fontSize = 10.sp,
+                                color = markColor,
+                                fontWeight = FontWeight.Medium
+                            )
+                        )
+                    }
+                }
+
+                // Click overlay for elements
+                elements.forEach { element ->
+                    Box(
+                        modifier = Modifier
+                            .size(element.width.dp, element.height.dp)
+                            .offset(
+                                x = (element.x - element.width / 2f).dp,
+                                y = (element.y - element.height / 2f).dp
+                            )
+                            .clickable(onClick = { onElementClick?.invoke(element) })
+                            .border(
+                                if (highlightedElementId == element.id) 2.dp else 0.dp,
+                                if (highlightedElementId == element.id) AG_AccentCyan else Color.Transparent,
+                                RoundedCornerShape(4.dp)
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ============================================================
+// GenWidget — Dynamic generative widget based on AI response type
+// ============================================================
+
+enum class GenWidgetType {
+    Text, List, Toggle, Form, Button, Divider, Image
+}
+
+data class GenWidgetItem(
+    val type: GenWidgetType,
+    val title: String?,
+    val value: String?,
+    val options: List<String> = emptyList(),
+    val isSelected: Boolean = false,
+    val onToggle: (() -> Unit)? = null,
+    val onClick: (() -> Unit)? = null
+)
+
+@Composable
+fun GenWidget(
+    items: List<GenWidgetItem>,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth()
+    ) {
+        items.forEachIndexed { index, item ->
+            when (item.type) {
+                GenWidgetType.Text -> {
+                    if (item.value != null) {
+                        Text(
+                            text = item.value,
+                            color = AG_TextPrimary,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                }
+                GenWidgetType.List -> {
+                    if (item.title != null) {
+                        Text(
+                            text = item.title,
+                            color = AG_TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                        )
+                    }
+                    item.options.forEachIndexed { optIndex, option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = { })
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "• $option",
+                                color = AG_TextPrimary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+                GenWidgetType.Toggle -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .antigravityGlass()
+                            .clickable(onClick = { item.onToggle?.invoke() })
+                    ) {
+                        Text(
+                            text = item.title ?: "Toggle",
+                            color = AG_TextPrimary,
+                            fontSize = 14.sp
+                        )
+                        androidx.compose.material3.Switch(
+                            checked = item.isSelected,
+                            onCheckedChange = { item.onToggle?.invoke() },
+                            colors = androidx.compose.material3.SwitchDefaults.colors(
+                                thumbColor = if (item.isSelected) AG_AccentCyan else AG_TextMuted,
+                                trackColor = if (item.isSelected) AG_AccentCyan.copy(alpha = 0.5f) else AG_Border
+                            )
+                        )
+                    }
+                }
+                GenWidgetType.Button -> {
+                    androidx.compose.material3.Button(
+                        onClick = { item.onClick?.invoke() },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = AG_AccentCyan,
+                            contentColor = AG_TextOnAccent
+                        )
+                    ) {
+                        Text(text = item.title ?: "Action", color = AG_TextOnAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                GenWidgetType.Divider -> {
+                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(AG_Border.copy(alpha = 0.3f))
+                    )
+                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(8.dp))
+                }
+                GenWidgetType.Image -> {
+                    // Placeholder for image rendering
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .antigravityGlass()
+                    ) {
+                        Text(
+                            text = "🖼 Image placeholder",
+                            color = AG_TextMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                }
+            }
+
+            if (index < items.size - 1) {
+                GenWidgetType.Divider // Add divider between items
+            }
+        }
+    }
+}

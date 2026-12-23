@@ -28,12 +28,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawRect
+import androidx.compose.ui.graphics.drawscope.drawText
+import androidx.compose.ui.graphics.drawscope.drawImage
+import androidx.compose.ui.graphics.drawscope.drawCircle
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Size
+import androidx.compose.ui.draw.clip
 import com.alam.phoneagent.ui.theme.*
 
 // ============================================================
@@ -59,7 +63,7 @@ fun LiveScreenCanvas(
     modifier: Modifier = Modifier
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var panOffset by remember { mutableStateOf<Offset>(Offset.Zero) }
 
     Box(
         modifier = modifier

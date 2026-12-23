@@ -66,10 +66,10 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
     }
 
     // Chat state
-    var chatInput by remember { mutableStateOf("") }
+    var chatInput by remember { mutableStateOf<String>("") }
     var messages by remember { mutableStateListOf<ChatMessage>() }
-    var showSidebar by remember { mutableStateOf(false) }
-    var selectedSidebarItem by remember { mutableStateOf(0) }
+    var showSidebar by remember { mutableStateOf<Boolean>(false) }
+    var selectedSidebarItem by remember { mutableStateOf<Int>(0) }
 
     // Initialize with welcome message
     LaunchedEffect(Unit) {
@@ -241,7 +241,7 @@ private fun SidebarMenu(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 16.dp)
     ) {
-        TextButton(onClick = onClose) {
+        androidx.compose.material3.TextButton(onClick = onClose) {
             Text(text = "Close", color = AG_TextMuted, fontSize = 12.sp)
         }
 
@@ -255,7 +255,7 @@ private fun SidebarMenu(
             modifier = Modifier.padding(bottom = 12.dp)
         )
 
-        items.forEachIndexed { index, (label, icon) -> {
+        items.forEachIndexed { index, (label, icon) ->
             val isSelected = selectedItem == index
             Row(
                 modifier = Modifier
@@ -277,7 +277,7 @@ private fun SidebarMenu(
                     modifier = Modifier.padding(start = 12.dp)
                 )
             }
-        }}
+        }
     }
 }
 

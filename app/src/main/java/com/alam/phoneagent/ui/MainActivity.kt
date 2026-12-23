@@ -22,9 +22,17 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.Icons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
@@ -95,10 +104,10 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
         }
     }
 
-    var chatInput by remember { mutableStateOf<String>("") }
+    var chatInput by remember { mutableStateOf("") }
     var messages by remember { mutableStateListOf<ChatMessage>() }
-    var showSidebar by remember { mutableStateOf<Boolean>(false) }
-    var selectedSidebarItem by remember { mutableStateOf<Int>(0) }
+    var showSidebar by remember { mutableStateOf(false) }
+    var selectedSidebarItem by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         if (messages.isEmpty()) {
@@ -161,7 +170,7 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
                             text = "Phone Agent",
                             color = AG_TextPrimary,
                             fontSize = 18.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = if (agent.isRunning) "Active • ${agent.statusText}" else "Ready",
@@ -178,14 +187,14 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
                             text = if (voice.isListening) "● Listening" else "○ Idle",
                             color = if (voice.isListening) AG_AccentCyan else AG_TextMuted,
                             fontSize = 12.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                            fontWeight = FontWeight.Medium
                         )
                         if (agent.pendingConfirmation != null) {
                             Text(
                                 text = "⚠ Confirm",
                                 color = AG_WarnAmber,
                                 fontSize = 12.sp,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
@@ -224,7 +233,12 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
                 onCommandChange = { chatInput = it },
                 onExecute = { cmd ->
                     if (cmd.isNotBlank()) {
-                        messages.add(ChatMessage(cmd, isUser = true, timestamp = java.time.LocalTime.now().toString()))
+                        messages.add(ChatMessage(
+                            id = "user-${System.currentTimeMillis()}",
+                            text = cmd,
+                            isUser = true,
+                            timestamp = java.time.LocalTime.now().toString()
+                        ))
                         chatInput = ""
                     }
                 },
@@ -283,7 +297,7 @@ private fun ChatBubble(
 }
 
 @Composable
-private fun SlashCommandBar(
+fun SlashCommandBar(
     command: String,
     onCommandChange: (String) -> Unit,
     onExecute: (String) -> Unit,
@@ -301,14 +315,14 @@ private fun SlashCommandBar(
                 text = "/",
                 color = AG_AccentCyan,
                 fontSize = 16.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(start = 8.dp, top = 4.dp)
             )
-            androidx.compose.material3.OutlinedTextField(
+            OutlinedTextField(
                 value = command,
                 onValueChange = onCommandChange,
                 modifier = Modifier.weight(1f).padding(top = 2.dp),
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Color.Transparent,
                     unfocusedBorderColor = Color.Transparent,
                     focusedTextColor = AG_TextPrimary,
@@ -321,12 +335,12 @@ private fun SlashCommandBar(
                 placeholder = { },
                 leadingIcon = { },
                 trailingIcon = {
-                    androidx.compose.material3.IconButton(
+                    IconButton(
                         onClick = { onExecute(command) },
                         enabled = command.isNotBlank()
                     ) {
-                        androidx.compose.material3.Icon(
-                            imageVector = androidx.compose.material3.Icons.Default.Send,
+                        Icon(
+                            imageVector = Icons.Default.Send,
                             contentDescription = "Send command",
                             tint = if (command.isNotBlank()) AG_AccentCyan else AG_TextMuted
                         )
@@ -368,8 +382,8 @@ private fun CountdownAlertCard(
                 ) {
                     Text(text = "⏳", color = AG_WarnAmber, fontSize = 20.sp)
                     Column {
-                        Text(text = title, color = AG_TextPrimary, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                        Text(text = "Auto-denies in ${secondsLeft}s", color = AG_WarnAmber, fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        Text(text = title, color = AG_TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(text = "Auto-denies in ${secondsLeft}s", color = AG_WarnAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -380,27 +394,27 @@ private fun CountdownAlertCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                androidx.compose.material3.Button(
+                Button(
                     onClick = { onDeny?.invoke() },
                     shape = RoundedCornerShape(999.dp),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF0A0F1E),
                         contentColor = AG_TextMuted
                     ),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Text(text = "Deny", color = AG_TextMuted, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    Text(text = "Deny", color = AG_TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
-                androidx.compose.material3.Button(
+                Button(
                     onClick = { onAllow?.invoke() },
                     shape = RoundedCornerShape(999.dp),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    colors = ButtonDefaults.buttonColors(
                         containerColor = AG_WarnAmber,
                         contentColor = Color.Black
                     ),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Text(text = "Allow", color = Color.Black, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    Text(text = "Allow", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -432,7 +446,7 @@ private fun SidebarMenu(
             text = "Navigation",
             color = AG_TextMuted,
             fontSize = 11.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(bottom = 12.dp)
         )
         items.forEachIndexed { index, (label, icon) ->
@@ -450,7 +464,7 @@ private fun SidebarMenu(
                     text = label,
                     color = if (isSelected) Color.White else AG_TextSecondary,
                     fontSize = 14.sp,
-                    fontWeight = if (isSelected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                     modifier = Modifier.padding(start = 12.dp)
                 )
             }

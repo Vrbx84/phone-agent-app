@@ -29,19 +29,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val AG_TextPrimary = Color(0xFFF8FAFC)
-val AG_TextSecondary = Color(0xFFCBD5E1)
-val AG_TextMuted = Color(0xFF94A3B8)
-val AG_AccentCyan = Color(0xFF06B6D4)
-val AG_AccentViolet = Color(0xFF8B5CF6)
-val AG_AccentBlue = Color(0xFF3B82F6)
-val AG_SafeGreen = Color(0xFF10B981)
-val AG_StopRed = Color(0xFFEF4444)
-val AG_WarnAmber = Color(0xFFF59E0B)
-val AG_AccentIndigo = Color(0xFF6366F1)
-val AG_CardDark = Color(0xFF0F172A)
-val AG_Border = Color(0xFF1E293B)
-
 // ============================================================
 // AgentWorkflowDiagram — Mermaid-style agent loop visualization
 // ============================================================

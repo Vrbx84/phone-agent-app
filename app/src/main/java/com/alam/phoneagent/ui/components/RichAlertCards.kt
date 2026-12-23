@@ -117,7 +117,7 @@ fun RichAlertCard(
                 if (secondaryAction != null) {
                     TextButton(
                         onClick = secondaryAction,
-                        colors = androidx.compose.material3.TextButtonDefaults.textButtonColors(
+                        colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                             contentColor = AG_TextMuted
                         )
                     ) {

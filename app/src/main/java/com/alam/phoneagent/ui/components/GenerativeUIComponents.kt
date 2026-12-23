@@ -37,24 +37,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.PaddingValues
 
-val AG_TextPrimary = Color(0xFFF8FAFC)
-val AG_TextSecondary = Color(0xFFCBD5E1)
-val AG_TextMuted = Color(0xFF94A3B8)
-val AG_AccentCyan = Color(0xFF06B6D4)
-val AG_SafeGreen = Color(0xFF10B981)
-val AG_StopRed = Color(0xFFEF4444)
-val AG_WarnAmber = Color(0xFFF59E0B)
-val AG_InfoBlue = Color(0xFF3B82F6)
-val AG_CardDark = Color(0xFF0F172A)
-val AG_BgDark = Color(0xFF02040A)
-val AG_Border = Color(0xFF1E293B)
-val AG_ChatUserBubble = Color(0xFF1E293B)
-val AG_ChatAssistantBubble = Color(0xFF0F172A)
-val AG_ChatUserBorder = Color(0xFF06B6D4)
-val AG_ChatAssistantBorder = Color(0xFF1E293B)
-val AG_ChatTimestamp = Color(0xFF94A3B8)
-val AG_TextOnAccent = Color.Black
-
 // ============================================================
 // ChatBubble — Message bubble for user or assistant
 // ============================================================

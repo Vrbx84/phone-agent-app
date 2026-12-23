@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -31,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
 import com.alam.phoneagent.PhoneAgentApp
 import com.alam.phoneagent.ui.components.*
 import com.alam.phoneagent.ui.theme.AntigravityTheme
@@ -39,6 +43,7 @@ import com.alam.phoneagent.ui.theme.AG_BgDark
 import com.alam.phoneagent.ui.theme.AG_TextMuted
 import com.alam.phoneagent.ui.theme.AG_TextPrimary
 import com.alam.phoneagent.ui.theme.AG_WarnAmber
+import com.alam.phoneagent.ui.theme.AG_TextSecondary
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,7 +130,7 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
                     .padding(horizontal = 16.dp, vertical = 12.dp)
                     .statusBarsPadding()
             ) {
-                Row(
+                androidx.compose.foundation.layout.Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -153,7 +158,7 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
                     }
 
                     // Status pills
-                    Row(
+                    androidx.compose.foundation.layout.Row(
                         modifier = Modifier,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {

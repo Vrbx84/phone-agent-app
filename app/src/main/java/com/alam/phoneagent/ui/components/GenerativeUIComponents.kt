@@ -18,13 +18,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Icons
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.PaddingValues
+import com.alam.phoneagent.ui.theme.*
 
 // ============================================================
 // ChatBubble — Message bubble for user or assistant
@@ -101,7 +103,7 @@ fun SlashCommandBar(
     suggestions: List<String> = listOf("/routine", "/stop", "/status", "/models", "/control", "/clear"),
     modifier: Modifier = Modifier
 ) {
-    var showSuggestions by remember { mutableStateOf(command.startsWith("/")) }
+    var showSuggestions by remember { mutableStateOf<Boolean>(command.startsWith("/")) }
     var filteredSuggestions by remember { mutableStateOf<List<String>>(suggestions) }
 
     // Simple filtering: show suggestions that start with the typed prefix
@@ -155,7 +157,7 @@ fun SlashCommandBar(
                         enabled = command.isNotBlank()
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Send,
+                            imageVector = Send,
                             contentDescription = "Send command",
                             tint = if (command.isNotBlank()) AG_AccentCyan else AG_TextMuted
                         )
@@ -297,12 +299,19 @@ fun StatusCard(
     detail: String = "",
     modifier: Modifier = Modifier
 ) {
-    val (statusColor, glowColor) = when (status.uppercase()) {
-        "PASSED" -> Pair(AG_SafeGreen, AG_SafeGreen.copy(alpha = 0.3f))
-        "FAILED" -> Pair(AG_StopRed, AG_StopRed.copy(alpha = 0.3f))
-        "WARNING" -> Pair(AG_WarnAmber, AG_WarnAmber.copy(alpha = 0.3f))
-        "PENDING" -> Pair(AG_InfoBlue, AG_InfoBlue.copy(alpha = 0.3f))
-        else -> Pair(AG_TextMuted, AG_TextMuted.copy(alpha = 0.3f))
+    val statusColor: Color = when (status.uppercase()) {
+        "PASSED" -> AG_SafeGreen
+        "FAILED" -> AG_StopRed
+        "WARNING" -> AG_WarnAmber
+        "PENDING" -> AG_InfoBlue
+        else -> AG_TextMuted
+    }
+    val glowColor: Color = when (status.uppercase()) {
+        "PASSED" -> AG_SafeGreen.copy(alpha = 0.3f)
+        "FAILED" -> AG_StopRed.copy(alpha = 0.3f)
+        "WARNING" -> AG_WarnAmber.copy(alpha = 0.3f)
+        "PENDING" -> AG_InfoBlue.copy(alpha = 0.3f)
+        else -> AG_TextMuted.copy(alpha = 0.3f)
     }
 
     Box(

@@ -49,16 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import com.alam.phoneagent.PhoneAgentApp
-
-val AG_BgDark = Color(0xFF02040A)
-val AG_CardDark = Color(0xFF0F172A)
-val AG_TextPrimary = Color(0xFFF8FAFC)
-val AG_TextSecondary = Color(0xFFCBD5E1)
-val AG_TextMuted = Color(0xFF94A3B8)
-val AG_AccentCyan = Color(0xFF06B6D4)
-val AG_SafeGreen = Color(0xFF10B981)
-val AG_StopRed = Color(0xFFEF4444)
-val AG_WarnAmber = Color(0xFFF59E0B)
+import com.alam.phoneagent.ui.theme.*
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

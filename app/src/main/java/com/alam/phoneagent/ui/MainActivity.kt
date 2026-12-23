@@ -41,9 +41,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import com.alam.phoneagent.PhoneAgentApp
 
-// ============================================================
-// Simple Antigravity Theme Colors
-// ============================================================
 val AG_BgDark = Color(0xFF02040A)
 val AG_CardDark = Color(0xFF0F172A)
 val AG_TextPrimary = Color(0xFFF8FAFC)
@@ -98,10 +95,10 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
         }
     }
 
-    var chatInput by remember { mutableStateOf("") }
+    var chatInput by remember { mutableStateOf<String>("") }
     var messages by remember { mutableStateListOf<ChatMessage>() }
-    var showSidebar by remember { mutableStateOf(false) }
-    var selectedSidebarItem by remember { mutableStateOf(0) }
+    var showSidebar by remember { mutableStateOf<Boolean>(false) }
+    var selectedSidebarItem by remember { mutableStateOf<Int>(0) }
 
     LaunchedEffect(Unit) {
         if (messages.isEmpty()) {

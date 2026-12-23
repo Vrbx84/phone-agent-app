@@ -5,27 +5,77 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-// Cosmic obsidian + liquid-glass Skydive palette
-val BgDark = Color(0xFF05070D)
-val BgMid = Color(0xFF0B1120)
-val GlassSurface = Color(0xCC0F172A)
-val GlassSurfaceSoft = Color(0x99131C31)
-val GlassBorder = Color(0x1FFFFFFF)
-val GlassBorderGlow = Color(0x4D38BDF8)
+// ============================================================
+// Legacy PhoneAgentTheme — re-exports from Colors.kt (single source of truth)
+// ============================================================
 
-val CardDark = Color(0xFF0F172A)
-val CardBorder = Color(0xFF1E293B)
+// Background colors
+val BgDark = AG_BgDark
+val BgMid = AG_BgMid
+val GlassSurface = AG_BgSurface
+val GlassSurfaceSoft = AG_BgSurfaceSoft
 
-val AccentBlue = Color(0xFF3B82F6)
-val AccentCyan = Color(0xFF06B6D4)
-val AccentViolet = Color(0xFF8B5CF6)
-val AccentIndigo = Color(0xFF6366F1)
-val SafeGreen = Color(0xFF10B981)
-val WarnAmber = Color(0xFFF59E0B)
-val StopRed = Color(0xFFEF4444)
-val TextPrimary = Color(0xFFF1F5F9)
-val TextMuted = Color(0xFF94A3B8)
+// Border & glow colors
+val GlassBorder = AG_Border
+val GlassBorderGlow = AG_BorderGlow
 
+// Card colors
+val CardDark = AG_CardDark
+val CardBorder = AG_CardBorder
+
+// Accent colors
+val AccentBlue = AG_AccentBlue
+val AccentCyan = AG_AccentCyan
+val AccentViolet = AG_AccentViolet
+val AccentIndigo = AG_AccentIndigo
+
+// Status colors
+val SafeGreen = AG_SafeGreen
+val WarnAmber = AG_WarnAmber
+val StopRed = AG_StopRed
+
+// Text colors
+val TextPrimary = AG_TextPrimary
+val TextMuted = AG_TextMuted
+
+// Deprecated aliases for backward compatibility
+@Deprecated("Use AG_AccentRose from Colors.kt", ReplaceWith("AG_AccentRose"))
+val AccentRose = AG_AccentRose
+
+@Deprecated("Use AG_InfoBlue from Colors.kt", ReplaceWith("AG_InfoBlue"))
+val InfoBlue = AG_InfoBlue
+
+@Deprecated("Use AG_TextSecondary from Colors.kt", ReplaceWith("AG_TextSecondary"))
+val TextSecondary = AG_TextSecondary
+
+@Deprecated("Use AG_TextOnAccent from Colors.kt", ReplaceWith("AG_TextOnAccent"))
+val TextOnAccent = AG_TextOnAccent
+
+@Deprecated("Use AG_CardHover from Colors.kt", ReplaceWith("AG_CardHover"))
+val CardHover = AG_CardHover
+
+@Deprecated("Use AG_BorderGlowViolet from Colors.kt", ReplaceWith("AG_BorderGlowViolet"))
+val BorderGlowViolet = AG_BorderGlowViolet
+
+@Deprecated("Use AG_BorderGlowAmber from Colors.kt", ReplaceWith("AG_BorderGlowAmber"))
+val BorderGlowAmber = AG_BorderGlowAmber
+
+@Deprecated("Use AG_ChatUserBubble from Colors.kt", ReplaceWith("AG_ChatUserBubble"))
+val ChatUserBubble = AG_ChatUserBubble
+
+@Deprecated("Use AG_ChatUserBorder from Colors.kt", ReplaceWith("AG_ChatUserBorder"))
+val ChatUserBorder = AG_ChatUserBorder
+
+@Deprecated("Use AG_ChatAssistantBubble from Colors.kt", ReplaceWith("AG_ChatAssistantBubble"))
+val ChatAssistantBubble = AG_ChatAssistantBubble
+
+@Deprecated("Use AG_ChatAssistantBorder from Colors.kt", ReplaceWith("AG_ChatAssistantBorder"))
+val ChatAssistantBorder = AG_ChatAssistantBorder
+
+@Deprecated("Use AG_ChatTimestamp from Colors.kt", ReplaceWith("AG_ChatTimestamp"))
+val ChatTimestamp = AG_ChatTimestamp
+
+// PhoneAgent color scheme for Material3
 private val PhoneAgentColors = darkColorScheme(
     primary = AccentCyan,
     secondary = SafeGreen,

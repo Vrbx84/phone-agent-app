@@ -1,5 +1,7 @@
 package com.alam.phoneagent.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,9 +9,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,11 +25,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.alam.phoneagent.ui.theme.*
 
 // ============================================================
 // RichAlertCard — Safety warnings, permission requests, integrity status
 // ============================================================
+
+// Inline color constants to avoid duplicate symbol conflicts across theme files
+val AG_WarnAmber = Color(0xFFF59E0B)
+val AG_StopRed = Color(0xFFEF4444)
+val AG_SafeGreen = Color(0xFF10B981)
+val AG_InfoBlue = Color(0xFF3B82F6)
+val AG_AccentViolet = Color(0xFF8B5CF6)
+val AG_BgSurfaceSoft = Color(0x9916213C)
+val AG_Border = Color(0xFF1E293B)
+val AG_CardDark = Color(0xFF0F172A)
+val AG_TextPrimary = Color(0xFFF8FAFC)
+val AG_TextSecondary = Color(0xFFCBD5E1)
+val AG_TextMuted = Color(0xFF94A3B8)
+val AG_TextOnAccent = Color.Black
 
 @Composable
 fun RichAlertCard(
@@ -46,7 +66,13 @@ fun RichAlertCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .antigravityCard(accent = colors.borderColor, selected = true)
+            .clip(RoundedCornerShape(20.dp))
+            .background(AG_CardDark)
+            .border(
+                1.5.dp,
+                colors.borderColor.copy(alpha = 0.72f),
+                RoundedCornerShape(20.dp)
+            )
             .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
         Column(
@@ -147,7 +173,13 @@ fun CountdownAlertCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .antigravityCard(accent = AG_WarnAmber, selected = true)
+            .clip(RoundedCornerShape(20.dp))
+            .background(AG_CardDark)
+            .border(
+                1.5.dp,
+                AG_WarnAmber.copy(alpha = 0.72f),
+                RoundedCornerShape(20.dp)
+            )
             .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
         Column(
@@ -247,7 +279,13 @@ fun IntegrityStatusCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .antigravityCard(accent = AG_AccentViolet)
+            .clip(RoundedCornerShape(20.dp))
+            .background(AG_CardDark)
+            .border(
+                1.dp,
+                AG_AccentViolet.copy(alpha = 0.72f),
+                RoundedCornerShape(20.dp)
+            )
             .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
         Column(

@@ -119,7 +119,7 @@ fun LiveScreenCanvas(
                         // Draw the screen bitmap (scaled)
                         drawImage(
                             image = screenBitmap,
-                            size = Size(size.width, size.height),
+                            size = size,
                             alignment = Alignment.Center
                         )
                     }
@@ -270,8 +270,10 @@ fun GenWidget(
                             checked = item.isSelected,
                             onCheckedChange = { item.onToggle?.invoke() },
                             colors = androidx.compose.material3.SwitchDefaults.colors(
-                                thumbColor = if (item.isSelected) AG_AccentCyan else AG_TextMuted,
-                                trackColor = if (item.isSelected) AG_AccentCyan.copy(alpha = 0.5f) else AG_Border
+                                checkedThumbColor = if (item.isSelected) AG_AccentCyan else AG_TextMuted,
+                                uncheckedThumbColor = if (item.isSelected) AG_TextMuted else AG_TextMuted.copy(alpha = 0.5f),
+                                checkedTrackColor = if (item.isSelected) AG_AccentCyan.copy(alpha = 0.5f) else AG_TextMuted.copy(alpha = 0.3f),
+                                uncheckedTrackColor = AG_TextMuted.copy(alpha = 0.3f)
                             )
                         )
                     }
@@ -312,6 +314,26 @@ fun GenWidget(
                             color = AG_TextMuted,
                             fontSize = 12.sp,
                             modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                }
+                GenWidgetType.Form -> {
+                    // Form placeholder — render as text field list
+                    if (item.title != null) {
+                        Text(
+                            text = item.title,
+                            color = AG_TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                        )
+                    }
+                    if (item.value != null) {
+                        Text(
+                            text = item.value,
+                            color = AG_TextPrimary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                     }
                 }

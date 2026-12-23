@@ -1,5 +1,7 @@
 package com.alam.phoneagent.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +14,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Icons
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -25,7 +35,25 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.alam.phoneagent.ui.theme.*
+import androidx.compose.foundation.layout.PaddingValues
+
+val AG_TextPrimary = Color(0xFFF8FAFC)
+val AG_TextSecondary = Color(0xFFCBD5E1)
+val AG_TextMuted = Color(0xFF94A3B8)
+val AG_AccentCyan = Color(0xFF06B6D4)
+val AG_SafeGreen = Color(0xFF10B981)
+val AG_StopRed = Color(0xFFEF4444)
+val AG_WarnAmber = Color(0xFFF59E0B)
+val AG_InfoBlue = Color(0xFF3B82F6)
+val AG_CardDark = Color(0xFF0F172A)
+val AG_BgDark = Color(0xFF02040A)
+val AG_Border = Color(0xFF1E293B)
+val AG_ChatUserBubble = Color(0xFF1E293B)
+val AG_ChatAssistantBubble = Color(0xFF0F172A)
+val AG_ChatUserBorder = Color(0xFF06B6D4)
+val AG_ChatAssistantBorder = Color(0xFF1E293B)
+val AG_ChatTimestamp = Color(0xFF94A3B8)
+val AG_TextOnAccent = Color.Black
 
 // ============================================================
 // ChatBubble — Message bubble for user or assistant
@@ -53,7 +81,8 @@ fun ChatBubble(
     ) {
         Column(
             modifier = Modifier
-                .antigravityGlass(borderColor = borderColor)
+                .background(bubbleColor)
+                .border(1.dp, borderColor, RoundedCornerShape(20.dp))
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .clickable(onClick = onClick)
         ) {
@@ -106,7 +135,8 @@ fun SlashCommandBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .antigravityGlass(borderColor = AG_Border)
+                .background(Color(0xFF0A0F1E))
+                .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(999.dp))
                 .padding(horizontal = 4.dp, vertical = 4.dp)
         ) {
             Text(
@@ -116,13 +146,13 @@ fun SlashCommandBar(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(start = 8.dp, top = 4.dp)
             )
-            androidx.compose.material3.OutlinedTextField(
+            OutlinedTextField(
                 value = command,
                 onValueChange = onCommandChange,
                 modifier = Modifier
                     .weight(1f)
                     .padding(top = 2.dp),
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Color.Transparent,
                     unfocusedBorderColor = Color.Transparent,
                     focusedTextColor = AG_TextPrimary,
@@ -138,12 +168,12 @@ fun SlashCommandBar(
                 placeholder = { },
                 leadingIcon = { },
                 trailingIcon = {
-                    androidx.compose.material3.IconButton(
+                    IconButton(
                         onClick = { onExecute(command) },
                         enabled = command.isNotBlank()
                     ) {
-                        androidx.compose.material3.Icon(
-                            imageVector = androidx.compose.material3.Icons.Default.Send,
+                        Icon(
+                            imageVector = Icons.Default.Send,
                             contentDescription = "Send command",
                             tint = if (command.isNotBlank()) AG_AccentCyan else AG_TextMuted
                         )
@@ -156,7 +186,8 @@ fun SlashCommandBar(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .antigravityGlass()
+                    .background(AG_CardDark.copy(alpha = 0.9f))
+                    .border(1.dp, AG_Border, RoundedCornerShape(20.dp))
                     .padding(horizontal = 4.dp)
             ) {
                 filteredSuggestions.take(5).forEach { suggestion: String ->
@@ -199,10 +230,11 @@ fun ActionCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .antigravityCard(accent = accent)
+            .background(AG_CardDark)
+            .border(2.dp, accent, RoundedCornerShape(20.dp))
             .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
-        androidx.compose.foundation.layout.Column(
+        Column(
             modifier = Modifier
                 .padding(horizontal = 16.dp, vertical = 16.dp)
                 .fillMaxWidth()
@@ -223,7 +255,7 @@ fun ActionCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (secondaryAction != null) {
-                            androidx.compose.material3.TextButton(
+                            TextButton(
                                 onClick = secondaryAction,
                                 colors = androidx.compose.material3.TextButtonDefaults.textButtonColors(
                                     contentColor = AG_TextMuted
@@ -233,14 +265,14 @@ fun ActionCard(
                             }
                         }
                         if (primaryAction != null) {
-                            androidx.compose.material3.Button(
+                            Button(
                                 onClick = primaryAction,
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
-                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
                                     containerColor = accent,
                                     contentColor = AG_TextOnAccent
                                 ),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Text(text = "Go", color = AG_TextOnAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
@@ -294,10 +326,11 @@ fun StatusCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .antigravityCard(accent = statusColor, selected = true)
+            .background(AG_CardDark)
+            .border(2.dp, statusColor, RoundedCornerShape(20.dp))
             .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
-        androidx.compose.foundation.layout.Column(
+        Column(
             modifier = Modifier
                 .padding(horizontal = 16.dp, vertical = 16.dp)
                 .fillMaxWidth()
@@ -326,7 +359,6 @@ fun StatusCard(
                         .size(10.dp)
                         .background(statusColor)
                         .clip(RoundedCornerShape(5.dp))
-                        .antigravityGlow(glowColor)
                 )
             }
 
@@ -340,24 +372,5 @@ fun StatusCard(
                 )
             }
         }
-    }
-}
-
-// ============================================================
-// Glow modifier helper
-// ============================================================
-
-private fun Modifier.antigravityGlow(color: Color): Modifier = this.drawWithCache {
-    val glowBrush = Brush.radialGradient(
-        colors = listOf(color, Color.Transparent),
-        center = Offset(size.width / 2f, size.height / 2f),
-        radius = 20f
-    )
-    onDrawBehind {
-        drawCircle(
-            brush = glowBrush,
-            center = Offset(size.width / 2f, size.height / 2f),
-            radius = 20f
-        )
     }
 }

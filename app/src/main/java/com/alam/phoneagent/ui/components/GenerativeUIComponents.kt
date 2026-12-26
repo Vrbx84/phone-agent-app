@@ -17,15 +17,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +54,7 @@ fun ChatBubble(
     val bubbleColor = if (isUser) AG_ChatUserBubble else AG_ChatAssistantBubble
     val borderColor = if (isUser) AG_ChatUserBorder else AG_ChatAssistantBorder
     val textColor = if (isUser) Color.White else AG_TextPrimary
-    val align = if (isUser) Alignment.End else Alignment.Start
+    val align = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
     val horizPadding = if (isUser) 60.dp else 20.dp
 
     Box(
@@ -68,7 +68,7 @@ fun ChatBubble(
                 .background(bubbleColor)
                 .border(1.dp, borderColor, RoundedCornerShape(20.dp))
                 .padding(horizontal = 14.dp, vertical = 10.dp)
-                .clickable(onClick = onClick)
+                .clickable(enabled = onClick != null) { onClick?.invoke() }
         ) {
             Text(
                 text = message,
@@ -156,10 +156,10 @@ fun SlashCommandBar(
                         onClick = { onExecute(command) },
                         enabled = command.isNotBlank()
                     ) {
-                        Icon(
-                            imageVector = Send,
-                            contentDescription = "Send command",
-                            tint = if (command.isNotBlank()) AG_AccentCyan else AG_TextMuted
+                        Text(
+                            text = "➤",
+                            color = if (command.isNotBlank()) AG_AccentCyan else AG_TextMuted,
+                            fontSize = 18.sp
                         )
                     }
                 }

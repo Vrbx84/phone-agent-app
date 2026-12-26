@@ -295,7 +295,7 @@ private fun ChatBubble(
 ) {
     val bubbleColor = if (isUser) Color(0xFF1E293B) else AG_CardDark
     val textColor = if (isUser) Color.White else AG_TextPrimary
-    val align = if (isUser) Alignment.End else Alignment.Start
+    val align = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
     val horizPadding = if (isUser) 48.dp else 8.dp
 
     Box(

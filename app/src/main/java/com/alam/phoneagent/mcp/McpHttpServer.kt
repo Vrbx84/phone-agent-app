@@ -60,6 +60,7 @@ class McpHttpServer(
                 launch { handleClient(client) }
             }
         }
+        Unit
     }.onFailure { err ->
         running = false
         configStore.markRunning(false, port = port, error = err.message ?: "Bind failed")

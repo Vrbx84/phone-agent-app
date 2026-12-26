@@ -24,22 +24,22 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawRect
-import androidx.compose.ui.graphics.drawscope.drawText
-import androidx.compose.ui.graphics.drawscope.drawImage
-import androidx.compose.ui.graphics.drawscope.drawCircle
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.Size
-import androidx.compose.ui.draw.clip
 import com.alam.phoneagent.ui.theme.*
 
 // ============================================================
@@ -111,30 +111,30 @@ fun LiveScreenCanvas(
                     .antigravityGlass(borderColor = AG_Border)
             ) {
                 Canvas(
-                    modifier = Modifier.fillMaxSize(),
-                    onSizeChange = { }
+                    modifier = Modifier.fillMaxSize()
                 ) {
+                    val textPaint = android.graphics.Paint().apply {
+                        isAntiAlias = true
+                        textSize = 26f
+                    }
                     // Draw screen background (placeholder if no bitmap)
                     if (screenBitmap == null) {
                         drawRect(
                             color = AG_BgDark,
                             size = size
                         )
-                        drawText(
-                            text = "No screen capture available",
-                            x = size.width / 2f - 60f,
-                            y = size.height / 2f,
-                            style = androidx.compose.ui.text.TextStyle(
-                                fontSize = 14.sp,
-                                color = AG_TextMuted
-                            )
+                        textPaint.color = AG_TextMuted.toArgb()
+                        drawContext.canvas.nativeCanvas.drawText(
+                            "No screen capture available",
+                            size.width / 2f - 140f,
+                            size.height / 2f,
+                            textPaint
                         )
                     } else {
                         // Draw the screen bitmap (scaled)
                         drawImage(
                             image = screenBitmap,
-                            size = size,
-                            alignment = Alignment.Center
+                            dstSize = IntSize(size.width.toInt(), size.height.toInt())
                         )
                     }
 
@@ -149,15 +149,13 @@ fun LiveScreenCanvas(
                             center = Offset(element.x, element.y - element.height / 2f - 10f),
                             radius = 12f
                         )
-                        drawText(
-                            text = element.id.toString(),
-                            x = element.x - 4f,
-                            y = element.y - element.height / 2f - 6f,
-                            style = androidx.compose.ui.text.TextStyle(
-                                fontSize = 10.sp,
-                                color = Color.Black,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                            )
+                        textPaint.color = Color.Black.toArgb()
+                        textPaint.textSize = 22f
+                        drawContext.canvas.nativeCanvas.drawText(
+                            element.id.toString(),
+                            element.x - 6f,
+                            element.y - element.height / 2f - 4f,
+                            textPaint
                         )
 
                         // Draw bounding box
@@ -169,15 +167,12 @@ fun LiveScreenCanvas(
                         )
 
                         // Draw label
-                        drawText(
-                            text = element.label,
-                            x = element.x - element.width / 2f,
-                            y = element.y - element.height / 2f - 20f,
-                            style = androidx.compose.ui.text.TextStyle(
-                                fontSize = 10.sp,
-                                color = markColor,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-                            )
+                        textPaint.color = markColor.toArgb()
+                        drawContext.canvas.nativeCanvas.drawText(
+                            element.label,
+                            element.x - element.width / 2f,
+                            element.y - element.height / 2f - 20f,
+                            textPaint
                         )
                     }
                 }

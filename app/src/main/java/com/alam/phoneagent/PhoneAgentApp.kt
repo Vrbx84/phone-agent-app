@@ -10,6 +10,8 @@ import com.alam.phoneagent.agent.RoutineStore
 import com.alam.phoneagent.agent.TrustPreferences
 import com.alam.phoneagent.llm.ProviderRepository
 import com.alam.phoneagent.llm.UniversalLlmClient
+import com.alam.phoneagent.mcp.McpConfigStore
+import com.alam.phoneagent.mcp.McpToolExecutor
 import com.alam.phoneagent.overlay.FloatingBubbleService
 import com.alam.phoneagent.security.SecureKeyStore
 import com.alam.phoneagent.voice.VoiceController
@@ -38,6 +40,12 @@ class PhoneAgentApp : Application() {
         private set
 
     lateinit var voiceController: VoiceController
+        private set
+
+    lateinit var mcpConfigStore: McpConfigStore
+        private set
+
+    lateinit var mcpToolExecutor: McpToolExecutor
         private set
 
     override fun onCreate() {
@@ -75,6 +83,14 @@ class PhoneAgentApp : Application() {
         agentLoop.onMediaLaunched = {
             voiceController.pauseForMediaLaunch()
         }
+        mcpConfigStore = McpConfigStore(this, secureKeyStore)
+        mcpToolExecutor = McpToolExecutor(
+            context = this,
+            targetAppGuard = targetAppGuard,
+            trustPreferences = trustPreferences,
+            agentLoop = agentLoop,
+            configStore = mcpConfigStore
+        )
     }
 
     fun handleVoiceCommand(rawTranscript: String) {

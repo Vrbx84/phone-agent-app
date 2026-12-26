@@ -75,5 +75,15 @@
                 android:value="Floating status overlay, visual tap pointer, voice mic trigger, and emergency stop control for user-initiated AI phone automation." />
         </service>
 
+        <!-- Local Loopback-Only (127.0.0.1) Streamable HTTP MCP Server for External AI Clients -->
+        <service
+            android:name=".mcp.McpServerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled local loopback (127.0.0.1) MCP server exposing Accessibility and Intent tools to local AI clients on the same device." />
+        </service>
+
     </application>
 </manifest>

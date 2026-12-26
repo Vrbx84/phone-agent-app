@@ -11,52 +11,68 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.Color
 import com.alam.phoneagent.PhoneAgentApp
-import com.alam.phoneagent.ui.theme.*
+import com.alam.phoneagent.mcp.McpServerService
+import com.alam.phoneagent.ui.tabs.ControlTab
+import com.alam.phoneagent.ui.tabs.ModelsTab
+import com.alam.phoneagent.ui.tabs.RoutinesTab
+import com.alam.phoneagent.ui.theme.AG_AccentCyan
+import com.alam.phoneagent.ui.theme.AG_BgDark
+import com.alam.phoneagent.ui.theme.AG_CardDark
+import com.alam.phoneagent.ui.theme.AG_SafeGreen
+import com.alam.phoneagent.ui.theme.AG_TextMuted
+import com.alam.phoneagent.ui.theme.AG_TextPrimary
+import com.alam.phoneagent.ui.theme.AG_TextSecondary
+import com.alam.phoneagent.ui.theme.AG_WarnAmber
+import com.alam.phoneagent.ui.theme.AntigravityTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = applicationContext as PhoneAgentApp
+        if (app.mcpConfigStore.autoStart.value && !app.mcpConfigStore.serverState.value.isRunning) {
+            runCatching { McpServerService.start(this) }
+        }
         setContent {
             AntigravityTheme {
                 AntigravityRoot(app)
@@ -66,25 +82,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AntigravityTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = androidx.compose.material3.darkColorScheme(
-            primary = AG_AccentCyan,
-            background = AG_BgDark,
-            surface = AG_CardDark,
-            onPrimary = Color.Black,
-            onBackground = AG_TextPrimary,
-            onSurface = AG_TextPrimary,
-        ),
-        content = content
-    )
-}
-
-@Composable
 private fun AntigravityRoot(app: PhoneAgentApp) {
     val context = LocalContext.current
     val voice by app.voiceController.state.collectAsState()
     val agent by app.agentLoop.uiState.collectAsState()
+    val mcpState by app.mcpConfigStore.serverState.collectAsState()
 
     val keepAwake = agent.keepScreenAwake && (voice.liveSessionActive || voice.isListening || agent.isRunning)
     LaunchedEffect(keepAwake) {
@@ -96,10 +98,10 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
         }
     }
 
-    var chatInput by remember { mutableStateOf<String>("") }
-    var messages by remember { mutableStateListOf<ChatMessage>() }
-    var showSidebar by remember { mutableStateOf<Boolean>(false) }
-    var selectedSidebarItem by remember { mutableStateOf<Int>(0) }
+    var chatInput by remember { mutableStateOf("") }
+    val messages = remember { mutableStateListOf<ChatMessage>() }
+    var showSidebar by remember { mutableStateOf(false) }
+    var selectedSidebarItem by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         if (messages.isEmpty()) {
@@ -115,131 +117,171 @@ private fun AntigravityRoot(app: PhoneAgentApp) {
     }
 
     Box(
-        modifier = Modifier.fillMaxSize().background(AG_BgDark)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AG_BgDark)
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        if (showSidebar) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.7f)
-                    .fillMaxHeight()
-                    .background(AG_CardDark)
-                    .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(20.dp))
-                    .padding(horizontal = 4.dp, vertical = 8.dp),
-                contentAlignment = Alignment.TopStart
-            ) {
-                SidebarMenu(
-                    selectedItem = selectedSidebarItem,
-                    onItemClick = { index ->
-                        selectedSidebarItem = index
-                        showSidebar = false
-                    },
-                    onClose = { showSidebar = false }
-                )
-            }
-        }
-
         Column(modifier = Modifier.fillMaxSize()) {
-            Box(
+            // Top bar
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                androidx.compose.foundation.layout.Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Text(
+                    text = "☰",
+                    color = AG_TextPrimary,
+                    fontSize = 24.sp,
+                    modifier = Modifier.clickable { showSidebar = true }
+                )
+
+                Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(
+                        text = when (selectedSidebarItem) {
+                            1 -> "Routines"
+                            2 -> "Models"
+                            3 -> "Control & MCP"
+                            else -> "Phone Agent"
+                        },
+                        color = AG_TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (agent.isRunning) "Active • ${agent.statusText}" else "Ready",
+                        color = if (agent.isRunning) AG_AccentCyan else AG_TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "☰",
-                        color = AG_TextPrimary,
-                        fontSize = 24.sp,
-                        modifier = Modifier.clickable { showSidebar = true }
+                        text = if (mcpState.isRunning) "● MCP" else "○ MCP",
+                        color = if (mcpState.isRunning) AG_SafeGreen else AG_TextMuted,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .border(
+                                1.dp,
+                                if (mcpState.isRunning) AG_SafeGreen.copy(alpha = 0.6f) else Color(0xFF1E293B),
+                                RoundedCornerShape(999.dp)
+                            )
+                            .clickable { selectedSidebarItem = 3 }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
                     )
+                    Text(
+                        text = if (voice.isListening) "● Mic" else "○ Idle",
+                        color = if (voice.isListening) AG_AccentCyan else AG_TextMuted,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
 
-                    Column {
-                        Text(
-                            text = "Phone Agent",
-                            color = AG_TextPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (agent.isRunning) "Active • ${agent.statusText}" else "Ready",
-                            color = if (agent.isRunning) AG_AccentCyan else AG_TextMuted,
-                            fontSize = 12.sp
-                        )
-                    }
+            // Main screen content
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (selectedSidebarItem) {
+                    1 -> RoutinesTab(app, onJumpToAgent = { selectedSidebarItem = 0 })
+                    2 -> ModelsTab(app)
+                    3 -> ControlTab(app)
+                    else -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            ) {
+                                items(messages, key = { it.id }) { msg ->
+                                    ChatBubble(
+                                        message = msg.text,
+                                        isUser = msg.isUser,
+                                        timestamp = msg.timestamp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
 
-                    androidx.compose.foundation.layout.Row(
-                        modifier = Modifier,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (voice.isListening) "● Listening" else "○ Idle",
-                            color = if (voice.isListening) AG_AccentCyan else AG_TextMuted,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        if (agent.pendingConfirmation != null) {
-                            Text(
-                                text = "⚠ Confirm",
-                                color = AG_WarnAmber,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
+                            val pending = agent.pendingConfirmation
+                            if (pending != null) {
+                                val secsLeft = ((pending.expiresAtMs - System.currentTimeMillis()) / 1000L)
+                                    .coerceAtLeast(0L)
+                                CountdownAlertCard(
+                                    title = "सुरक्षा पुष्टि (Safety Confirmation)",
+                                    message = pending.actionDescription.ifBlank { "कृपया इस कार्रवाई की पुष्टि करें।" },
+                                    secondsLeft = secsLeft,
+                                    onAllow = { app.agentLoop.approvePending(true) },
+                                    onDeny = { app.agentLoop.approvePending(false) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+
+                            SlashCommandBar(
+                                command = chatInput,
+                                onCommandChange = { chatInput = it },
+                                onExecute = { cmd ->
+                                    if (cmd.isNotBlank()) {
+                                        messages.add(
+                                            ChatMessage(
+                                                id = "user-${System.currentTimeMillis()}",
+                                                text = cmd,
+                                                isUser = true,
+                                                timestamp = java.time.LocalTime.now().toString()
+                                            )
+                                        )
+                                        chatInput = ""
+                                        app.agentLoop.start(cmd)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    .imePadding()
                             )
                         }
                     }
                 }
             }
+        }
 
-            LazyColumn(
+        // Sidebar overlay (rendered above main content so tapping outside closes it)
+        if (showSidebar) {
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { showSidebar = false }
             ) {
-                items(messages, key = { it.id }) { msg ->
-                    ChatBubble(
-                        message = msg.text,
-                        isUser = msg.isUser,
-                        timestamp = msg.timestamp,
-                        modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.72f)
+                        .fillMaxHeight()
+                        .background(AG_CardDark)
+                        .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp))
+                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                        .clickable(enabled = false) {},
+                    contentAlignment = Alignment.TopStart
+                ) {
+                    SidebarMenu(
+                        selectedItem = selectedSidebarItem,
+                        onItemClick = { index ->
+                            selectedSidebarItem = index
+                            showSidebar = false
+                        },
+                        onClose = { showSidebar = false }
                     )
                 }
             }
-
-            if (agent.pendingConfirmation != null) {
-                CountdownAlertCard(
-                    title = "सुरक्षा पुष्टि (Safety Confirmation)",
-                    message = agent.pendingConfirmation?.description ?: "कृपया इस कार्रवाई की पुष्टि करें।",
-                    secondsLeft = ((agent.pendingConfirmation?.expiresAtMs ?: 0) - System.currentTimeMillis()) / 1000,
-                    onAllow = { app.agentLoop.approvePending(true) },
-                    onDeny = { app.agentLoop.approvePending(false) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
-
-            SlashCommandBar(
-                command = chatInput,
-                onCommandChange = { chatInput = it },
-                onExecute = { cmd ->
-                    if (cmd.isNotBlank()) {
-                        messages.add(ChatMessage(
-                            id = "user-${System.currentTimeMillis()}",
-                            text = cmd,
-                            isUser = true,
-                            timestamp = java.time.LocalTime.now().toString()
-                        ))
-                        chatInput = ""
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .navigationBarsPadding()
-                    .imePadding()
-            )
         }
     }
 }
@@ -254,7 +296,7 @@ private fun ChatBubble(
     val bubbleColor = if (isUser) Color(0xFF1E293B) else AG_CardDark
     val textColor = if (isUser) Color.White else AG_TextPrimary
     val align = if (isUser) Alignment.End else Alignment.Start
-    val horizPadding = if (isUser) 60.dp else 20.dp
+    val horizPadding = if (isUser) 48.dp else 8.dp
 
     Box(
         modifier = modifier
@@ -264,10 +306,9 @@ private fun ChatBubble(
     ) {
         Column(
             modifier = Modifier
-                .background(bubbleColor)
+                .background(bubbleColor, RoundedCornerShape(20.dp))
                 .border(1.dp, if (isUser) AG_AccentCyan else Color(0xFF1E293B), RoundedCornerShape(20.dp))
                 .padding(horizontal = 14.dp, vertical = 10.dp)
-                .clickable { }
         ) {
             Text(
                 text = message,
@@ -296,24 +337,25 @@ fun SlashCommandBar(
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        androidx.compose.foundation.layout.Row(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xFF0A0F1E))
+                .background(Color(0xFF0A0F1E), RoundedCornerShape(999.dp))
                 .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(999.dp))
-                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "/",
                 color = AG_AccentCyan,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 8.dp, top = 4.dp)
+                modifier = Modifier.padding(start = 8.dp)
             )
             OutlinedTextField(
                 value = command,
                 onValueChange = onCommandChange,
-                modifier = Modifier.weight(1f).padding(top = 2.dp),
+                modifier = Modifier.weight(1f),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Color.Transparent,
                     unfocusedBorderColor = Color.Transparent,
@@ -321,20 +363,18 @@ fun SlashCommandBar(
                     unfocusedTextColor = AG_TextPrimary,
                     cursorColor = AG_AccentCyan
                 ),
-                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, color = AG_TextPrimary),
+                textStyle = TextStyle(fontSize = 15.sp, color = AG_TextPrimary),
                 singleLine = true,
-                label = { },
-                placeholder = { },
-                leadingIcon = { },
+                placeholder = { Text("Ask Phone Agent...", color = AG_TextMuted, fontSize = 14.sp) },
                 trailingIcon = {
                     IconButton(
                         onClick = { onExecute(command) },
                         enabled = command.isNotBlank()
                     ) {
-                        Icon(
-                            imageVector = Send,
-                            contentDescription = "Send command",
-                            tint = if (command.isNotBlank()) AG_AccentCyan else AG_TextMuted
+                        Text(
+                            text = "➤",
+                            color = if (command.isNotBlank()) AG_AccentCyan else AG_TextMuted,
+                            fontSize = 18.sp
                         )
                     }
                 }
@@ -355,34 +395,33 @@ private fun CountdownAlertCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(AG_CardDark)
+            .background(AG_CardDark, RoundedCornerShape(20.dp))
             .border(1.dp, AG_WarnAmber.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
             .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp).fillMaxWidth()
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth()
         ) {
-            androidx.compose.foundation.layout.Row(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                androidx.compose.foundation.layout.Row(
-                    modifier = Modifier,
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(text = "⏳", color = AG_WarnAmber, fontSize = 20.sp)
-                    Column {
-                        Text(text = title, color = AG_TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text(text = "Auto-denies in ${secondsLeft}s", color = AG_WarnAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
+                Text(text = "⏳", color = AG_WarnAmber, fontSize = 20.sp)
+                Column {
+                    Text(text = title, color = AG_TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Auto-denies in ${secondsLeft}s",
+                        color = AG_WarnAmber,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Text(text = message, color = AG_TextSecondary, fontSize = 13.sp)
-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(12.dp))
-            androidx.compose.foundation.layout.Row(
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -423,8 +462,7 @@ private fun SidebarMenu(
         "Agent" to "✦",
         "Routines" to "↺",
         "Models" to "⚡",
-        "Control" to "⚙",
-        "Integrity" to "🔒"
+        "Control & MCP" to "⚙"
     )
 
     Column(
@@ -433,7 +471,7 @@ private fun SidebarMenu(
         TextButton(onClick = onClose) {
             Text(text = "Close", color = AG_TextMuted, fontSize = 12.sp)
         }
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = "Navigation",
             color = AG_TextMuted,
@@ -443,15 +481,21 @@ private fun SidebarMenu(
         )
         items.forEachIndexed { index, (label, icon) ->
             val isSelected = selectedItem == index
-            androidx.compose.foundation.layout.Row(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onItemClick(index) }
-                    .padding(vertical = 10.dp)
+                    .clip(RoundedCornerShape(999.dp))
                     .background(if (isSelected) AG_AccentCyan.copy(alpha = 0.24f) else Color.Transparent)
-                    .border(if (isSelected) 1.dp else 0.dp, AG_AccentCyan, RoundedCornerShape(999.dp))
+                    .border(
+                        if (isSelected) 1.dp else 0.dp,
+                        if (isSelected) AG_AccentCyan else Color.Transparent,
+                        RoundedCornerShape(999.dp)
+                    )
+                    .clickable { onItemClick(index) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = icon, fontSize = 20.sp, color = if (isSelected) Color.White else AG_TextMuted)
+                Text(text = icon, fontSize = 18.sp, color = if (isSelected) Color.White else AG_TextMuted)
                 Text(
                     text = label,
                     color = if (isSelected) Color.White else AG_TextSecondary,

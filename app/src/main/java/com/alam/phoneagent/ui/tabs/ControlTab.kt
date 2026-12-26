@@ -54,6 +54,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.alam.phoneagent.PhoneAgentApp
 import com.alam.phoneagent.accessibility.AgentAccessibilityService
+import com.alam.phoneagent.mcp.McpConfigStore
+import com.alam.phoneagent.mcp.McpServerService
+import com.alam.phoneagent.mcp.McpToolRegistry
 import com.alam.phoneagent.overlay.FloatingBubbleService
 import com.alam.phoneagent.ui.components.GlassCard
 import com.alam.phoneagent.ui.components.GlassToggleChip
@@ -72,7 +75,7 @@ import com.alam.phoneagent.ui.theme.WarnAmber
 @Composable
 fun ControlTab(app: PhoneAgentApp) {
     var section by remember { mutableIntStateOf(0) }
-    val sections = listOf("Setup", "Safety", "Privacy")
+    val sections = listOf("Setup", "Safety", "MCP", "Privacy")
 
     Column(
         modifier = Modifier
@@ -113,7 +116,8 @@ fun ControlTab(app: PhoneAgentApp) {
         when (section) {
             0 -> SetupSection(app)
             1 -> SafetySection(app)
-            2 -> PrivacyPermissionsSection()
+            2 -> McpServerSection(app)
+            3 -> PrivacyPermissionsSection()
         }
     }
 }
@@ -436,6 +440,261 @@ private fun SafetySection(app: PhoneAgentApp) {
                             color = StopRed,
                             fontSize = 11.sp,
                             modifier = Modifier.clickable { app.targetAppGuard.removePackage(pkg) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun McpServerSection(app: PhoneAgentApp) {
+    val context = LocalContext.current
+    val state by app.mcpConfigStore.serverState.collectAsState()
+    val configuredPort by app.mcpConfigStore.port.collectAsState()
+    val requireAuth by app.mcpConfigStore.requireAuth.collectAsState()
+    val autoStart by app.mcpConfigStore.autoStart.collectAsState()
+    val token by app.mcpConfigStore.bearerToken.collectAsState()
+    val a11yOn by AgentAccessibilityService.isConnected.collectAsState()
+
+    var portText by remember(configuredPort) { mutableStateOf(configuredPort.toString()) }
+    var showToken by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+
+    fun copyText(label: String, value: String) {
+        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+        notice = "Copied $label"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            borderColor = if (state.isRunning) SafeGreen.copy(alpha = 0.55f) else GlassBorder
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Local MCP Server", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(
+                            "No-root, no-Shizuku bridge for Antigravity, Hermes & any MCP client.",
+                            color = TextMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                    StatusPill(
+                        text = if (state.isRunning) "RUNNING" else "STOPPED",
+                        color = if (state.isRunning) SafeGreen else TextMuted
+                    )
+                }
+
+                Text(
+                    text = "Endpoint: ${state.endpointUrl}",
+                    color = AccentCyan,
+                    fontSize = 11.5.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+
+                if (!a11yOn) {
+                    Text(
+                        "Accessibility Service is OFF — enable it in Setup so MCP tools can read/tap apps.",
+                        color = WarnAmber,
+                        fontSize = 11.sp
+                    )
+                }
+                if (state.lastError.isNotBlank()) {
+                    Text("Last error: ${state.lastError}", color = StopRed, fontSize = 11.sp)
+                }
+                if (notice.isNotBlank()) {
+                    Text(notice, color = SafeGreen, fontSize = 11.sp)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            notice = ""
+                            if (state.isRunning) {
+                                McpServerService.stop(context)
+                            } else {
+                                val parsed = portText.toIntOrNull() ?: McpConfigStore.DEFAULT_PORT
+                                app.mcpConfigStore.setPort(parsed)
+                                McpServerService.start(context)
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (state.isRunning) "Stop Server" else "Start Server", fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { copyText("MCP URL", state.endpointUrl) },
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text("Copy URL", fontSize = 11.5.sp)
+                    }
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Server Config & Security", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = portText,
+                        onValueChange = { raw -> portText = raw.filter { it.isDigit() }.take(5) },
+                        label = { Text("Loopback Port", fontSize = 11.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = glassFieldColors(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val parsed = portText.toIntOrNull() ?: McpConfigStore.DEFAULT_PORT
+                            app.mcpConfigStore.setPort(parsed)
+                            portText = app.mcpConfigStore.port.value.toString()
+                            notice = if (state.isRunning) "Saved. Restart server to apply port." else "Port saved."
+                        },
+                        shape = RoundedCornerShape(999.dp)
+                    ) { Text("Save", fontSize = 11.5.sp) }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Require Bearer Token", color = TextPrimary, fontSize = 12.5.sp)
+                        Text("Recommended even on 127.0.0.1 loopback", color = TextMuted, fontSize = 10.5.sp)
+                    }
+                    Switch(checked = requireAuth, onCheckedChange = { app.mcpConfigStore.setRequireAuth(it) })
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Start on App Open", color = TextPrimary, fontSize = 12.5.sp)
+                        Text("Starts MCP server automatically when PhoneAgent opens", color = TextMuted, fontSize = 10.5.sp)
+                    }
+                    Switch(checked = autoStart, onCheckedChange = { app.mcpConfigStore.setAutoStart(it) })
+                }
+
+                val maskedToken = if (showToken || token.length < 12) token
+                else "${token.take(8)}••••••••••••••••${token.takeLast(6)}"
+                Text(
+                    text = "Token: $maskedToken",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { showToken = !showToken },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) { Text(if (showToken) "Hide" else "Show", fontSize = 11.sp) }
+                    OutlinedButton(
+                        onClick = { copyText("Bearer Token", token) },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) { Text("Copy Token", fontSize = 11.sp) }
+                    OutlinedButton(
+                        onClick = {
+                            app.mcpConfigStore.rotateToken()
+                            notice = "Rotated Bearer token."
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) { Text("Rotate", fontSize = 11.sp) }
+                }
+
+                Button(
+                    onClick = { copyText("mcp_config.json", app.mcpConfigStore.buildClientConfigJson()) },
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Copy MCP Config JSON (Antigravity / Hermes)", fontSize = 11.5.sp)
+                }
+
+                Text(
+                    "• Loopback only (127.0.0.1) — unreachable from Wi-Fi/LAN.\n" +
+                        "• Foreign browser Origin headers rejected (anti-CSRF).\n" +
+                        "• TargetAppGuard, Password Shield & Phone/Dialer guard all apply.",
+                    color = TextMuted,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Exposed Tools (${McpToolRegistry.toolSummaries.size})",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp
+                )
+                McpToolRegistry.toolSummaries.forEach { (name, desc) ->
+                    Text(
+                        text = "• $name — $desc",
+                        color = TextMuted,
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Recent Calls (${state.requestCount})",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp
+                    )
+                    if (state.recentCalls.isNotEmpty()) {
+                        Text(
+                            "Clear",
+                            color = StopRed,
+                            fontSize = 11.sp,
+                            modifier = Modifier.clickable { app.mcpConfigStore.clearLogs() }
+                        )
+                    }
+                }
+                if (state.recentCalls.isEmpty()) {
+                    Text("No MCP tool calls yet.", color = TextMuted, fontSize = 11.sp)
+                } else {
+                    state.recentCalls.take(8).forEach { entry ->
+                        Text(
+                            text = "[${entry.time}] ${if (entry.ok) "✓" else "✕"} ${entry.tool}: ${entry.summary}",
+                            color = if (entry.ok) SafeGreen else StopRed,
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace
                         )
                     }
                 }

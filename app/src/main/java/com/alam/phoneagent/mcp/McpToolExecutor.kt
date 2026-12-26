@@ -15,6 +15,7 @@ import com.alam.phoneagent.agent.ConfirmPolicyGate
 import com.alam.phoneagent.agent.IntentActions
 import com.alam.phoneagent.agent.TrustPreferences
 import com.alam.phoneagent.overlay.FloatingBubbleService
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -81,11 +82,14 @@ class McpToolExecutor(
                 "phone_swipe" -> toolSwipe(args)
                 "phone_scroll" -> toolScroll(args)
                 "phone_type" -> toolType(args)
-                "phone_press_enter" -> toolPressEnter()
+                "phone_press_enter" -> toolPressEnter(args)
                 "phone_global_action" -> toolGlobalAction(args)
                 "phone_open_app" -> toolOpenApp(args)
                 "phone_list_apps" -> toolListApps(args)
                 "phone_intent_action" -> toolIntentAction(args)
+                "phone_find_and_tap" -> toolFindAndTap(args)
+                "phone_wait_for_text" -> toolWaitForText(args)
+                "phone_batch_actions" -> toolBatchActions(args)
                 "phone_run_task" -> toolRunTask(args)
                 else -> McpToolResult.text("Unknown tool: $name", isError = true)
             }
@@ -207,6 +211,53 @@ class McpToolExecutor(
         )
     }
 
+    private fun resolveWaitMs(args: JSONObject, defaultMs: Int = DEFAULT_WAIT_MS): Long =
+        args.optInt("wait_ms", defaultMs).coerceIn(0, 3000).toLong()
+
+    private fun withOptionalScreen(
+        message: String,
+        isError: Boolean,
+        args: JSONObject,
+        service: AgentAccessibilityService? = AgentAccessibilityService.instance,
+        summary: String = message
+    ): McpToolResult {
+        if (!args.optBoolean("include_screen", false) || service == null) {
+            return McpToolResult.text(message, isError = isError, summary = summary)
+        }
+        val guardMsg = checkActiveGuard(service)
+        if (guardMsg != null) {
+            return McpToolResult.text("$message\n\n--- SCREEN ---\n$guardMsg", isError = isError, summary = summary)
+        }
+        val snap = service.snapshot().also { lastSnapshot = it }
+        val screenPart = if (targetAppGuard.isBlocked(snap.packageName)) {
+            "Blocked by TargetAppGuard (protected app: ${snap.packageName})"
+        } else {
+            snap.treeText
+        }
+        return McpToolResult.text(
+            "$message\n\n--- SCREEN ---\n$screenPart",
+            isError = isError,
+            summary = summary
+        )
+    }
+
+    private fun findMatchingNode(nodes: List<UiNodeItem>, query: String): UiNodeItem? {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return null
+        return nodes.firstOrNull {
+            !it.isPassword && (
+                it.text.trim().lowercase() == q ||
+                    it.contentDesc.trim().lowercase() == q
+                )
+        } ?: nodes.firstOrNull {
+            !it.isPassword && (
+                it.text.lowercase().contains(q) ||
+                    it.contentDesc.lowercase().contains(q) ||
+                    it.resourceId.substringAfterLast("/").lowercase().contains(q)
+                )
+        }
+    }
+
     private suspend fun toolTap(args: JSONObject): McpToolResult {
         val service = requireService()
             ?: return McpToolResult.text("AccessibilityService is OFF.", isError = true)
@@ -228,11 +279,10 @@ class McpToolExecutor(
         } else {
             GestureController.tap(service, x, y)
         }
-        if (ok) service.awaitUiSettle(before, maxWaitMs = 500L)
-        return McpToolResult.text(
-            if (ok) "Tapped $label at (${x.toInt()}, ${y.toInt()})" else "Tap failed at (${x.toInt()}, ${y.toInt()})",
-            isError = !ok
-        )
+        val waitMs = resolveWaitMs(args)
+        if (ok && waitMs > 0L) service.awaitUiSettle(before, maxWaitMs = waitMs)
+        val msg = if (ok) "Tapped $label at (${x.toInt()}, ${y.toInt()})" else "Tap failed at (${x.toInt()}, ${y.toInt()})"
+        return withOptionalScreen(msg, !ok, args, service)
     }
 
     private suspend fun toolDoubleTap(args: JSONObject): McpToolResult {
@@ -246,11 +296,12 @@ class McpToolExecutor(
         }
         val (x, y) = coords
         FloatingBubbleService.instance?.showTapHighlight(x, y, item?.label ?: "2x tap", isShowMode = false)
+        val before = System.currentTimeMillis()
         val ok = GestureController.doubleTap(service, x, y)
-        return McpToolResult.text(
-            if (ok) "Double-tapped (${x.toInt()}, ${y.toInt()})" else "Double-tap failed",
-            isError = !ok
-        )
+        val waitMs = resolveWaitMs(args)
+        if (ok && waitMs > 0L) service.awaitUiSettle(before, maxWaitMs = waitMs)
+        val msg = if (ok) "Double-tapped (${x.toInt()}, ${y.toInt()})" else "Double-tap failed"
+        return withOptionalScreen(msg, !ok, args, service)
     }
 
     private suspend fun toolLongPress(args: JSONObject): McpToolResult {
@@ -264,11 +315,12 @@ class McpToolExecutor(
         }
         val (x, y) = coords
         FloatingBubbleService.instance?.showTapHighlight(x, y, item?.label ?: "hold", isShowMode = false)
+        val before = System.currentTimeMillis()
         val ok = GestureController.longPress(service, x, y)
-        return McpToolResult.text(
-            if (ok) "Long-pressed (${x.toInt()}, ${y.toInt()})" else "Long-press failed",
-            isError = !ok
-        )
+        val waitMs = resolveWaitMs(args)
+        if (ok && waitMs > 0L) service.awaitUiSettle(before, maxWaitMs = waitMs)
+        val msg = if (ok) "Long-pressed (${x.toInt()}, ${y.toInt()})" else "Long-press failed"
+        return withOptionalScreen(msg, !ok, args, service)
     }
 
     private suspend fun toolSwipe(args: JSONObject): McpToolResult {
@@ -284,11 +336,10 @@ class McpToolExecutor(
         FloatingBubbleService.instance?.dragCursor(x1, y1, x2, y2, "swipe", dur)
         val before = System.currentTimeMillis()
         val ok = GestureController.swipe(service, x1, y1, x2, y2, dur)
-        if (ok) service.awaitUiSettle(before, maxWaitMs = 450L)
-        return McpToolResult.text(
-            if (ok) "Swiped (${x1.toInt()},${y1.toInt()}) -> (${x2.toInt()},${y2.toInt()})" else "Swipe failed",
-            isError = !ok
-        )
+        val waitMs = resolveWaitMs(args)
+        if (ok && waitMs > 0L) service.awaitUiSettle(before, maxWaitMs = waitMs)
+        val msg = if (ok) "Swiped (${x1.toInt()},${y1.toInt()}) -> (${x2.toInt()},${y2.toInt()})" else "Swipe failed"
+        return withOptionalScreen(msg, !ok, args, service)
     }
 
     private suspend fun toolScroll(args: JSONObject): McpToolResult {
@@ -307,17 +358,16 @@ class McpToolExecutor(
             "right" -> listOf(w * 0.82f, h * 0.5f, w * 0.18f, h * 0.5f)
             else -> listOf(cx, h * 0.72f, cx, h * 0.24f)
         }
-        FloatingBubbleService.instance?.dragCursor(x1, y1, x2, y2, "scroll $dir", 240L)
+        FloatingBubbleService.instance?.dragCursor(x1, y1, x2, y2, "scroll $dir", 220L)
         val before = System.currentTimeMillis()
         val ok = GestureController.scroll(service, dir)
-        if (ok) service.awaitUiSettle(before, maxWaitMs = 450L)
-        return McpToolResult.text(
-            if (ok) "Scrolled $dir" else "Scroll $dir failed",
-            isError = !ok
-        )
+        val waitMs = resolveWaitMs(args)
+        if (ok && waitMs > 0L) service.awaitUiSettle(before, maxWaitMs = waitMs)
+        val msg = if (ok) "Scrolled $dir" else "Scroll $dir failed"
+        return withOptionalScreen(msg, !ok, args, service)
     }
 
-    private fun toolType(args: JSONObject): McpToolResult {
+    private suspend fun toolType(args: JSONObject): McpToolResult {
         val service = requireService()
             ?: return McpToolResult.text("AccessibilityService is OFF.", isError = true)
         checkActiveGuard(service)?.let { return McpToolResult.text(it, isError = true) }
@@ -335,28 +385,31 @@ class McpToolExecutor(
         if (item == null && focusedInput?.isPassword == true) {
             return McpToolResult.text("Blocked: focused field is a password field.", isError = true)
         }
+        val before = System.currentTimeMillis()
         val ok = GestureController.setTextOnNodeOrFocused(service, item, text, pressEnter)
-        return McpToolResult.text(
-            if (ok) "Typed ${text.length} chars${if (pressEnter) " + enter" else ""}" else "No editable field found.",
-            isError = !ok
-        )
+        val waitMs = resolveWaitMs(args)
+        if (ok && waitMs > 0L) service.awaitUiSettle(before, maxWaitMs = waitMs)
+        val msg = if (ok) "Typed ${text.length} chars${if (pressEnter) " + enter" else ""}" else "No editable field found."
+        return withOptionalScreen(msg, !ok, args, service)
     }
 
-    private fun toolPressEnter(): McpToolResult {
+    private suspend fun toolPressEnter(args: JSONObject): McpToolResult {
         val service = requireService()
             ?: return McpToolResult.text("AccessibilityService is OFF.", isError = true)
         checkActiveGuard(service)?.let { return McpToolResult.text(it, isError = true) }
+        val before = System.currentTimeMillis()
         val ok = GestureController.pressEnterOnFocused(service)
-        return McpToolResult.text(
-            if (ok) "Pressed IME enter" else "IME enter failed or unsupported (< Android 11).",
-            isError = !ok
-        )
+        val waitMs = resolveWaitMs(args)
+        if (ok && waitMs > 0L) service.awaitUiSettle(before, maxWaitMs = waitMs)
+        val msg = if (ok) "Pressed IME enter" else "IME enter failed or unsupported (< Android 11)."
+        return withOptionalScreen(msg, !ok, args, service)
     }
 
-    private fun toolGlobalAction(args: JSONObject): McpToolResult {
+    private suspend fun toolGlobalAction(args: JSONObject): McpToolResult {
         val service = requireService()
             ?: return McpToolResult.text("AccessibilityService is OFF.", isError = true)
         val action = args.optString("action").lowercase()
+        val before = System.currentTimeMillis()
         val ok = when (action) {
             "back" -> GestureController.globalBack(service)
             "home" -> GestureController.globalHome(service)
@@ -365,13 +418,13 @@ class McpToolExecutor(
             "quick_settings" -> GestureController.globalQuickSettings(service)
             else -> return McpToolResult.text("Invalid global action: $action", isError = true)
         }
-        return McpToolResult.text(
-            if (ok) "Executed global action: $action" else "Global action failed: $action",
-            isError = !ok
-        )
+        val waitMs = resolveWaitMs(args)
+        if (ok && waitMs > 0L) service.awaitUiSettle(before, maxWaitMs = waitMs)
+        val msg = if (ok) "Executed global action: $action" else "Global action failed: $action"
+        return withOptionalScreen(msg, !ok, args, service)
     }
 
-    private fun toolOpenApp(args: JSONObject): McpToolResult {
+    private suspend fun toolOpenApp(args: JSONObject): McpToolResult {
         val query = args.optString("app").trim()
         if (query.isEmpty()) return McpToolResult.text("app parameter is required.", isError = true)
 
@@ -388,9 +441,138 @@ class McpToolExecutor(
                 isError = true
             )
         }
+        val before = System.currentTimeMillis()
         val msg = IntentActions.openApp(context, resolvedPkg ?: query)
         val isErr = msg.startsWith("App not found") || msg.startsWith("Empty")
-        return McpToolResult.text(msg, isError = isErr)
+        val waitMs = resolveWaitMs(args, defaultMs = 0)
+        val service = AgentAccessibilityService.instance
+        if (!isErr && service != null && (waitMs > 0L || args.optBoolean("include_screen", false))) {
+            service.awaitUiSettle(before, maxWaitMs = if (waitMs > 0L) waitMs else 600L)
+        }
+        return withOptionalScreen(msg, isErr, args, service)
+    }
+
+    private suspend fun toolFindAndTap(args: JSONObject): McpToolResult {
+        val service = requireService()
+            ?: return McpToolResult.text("AccessibilityService is OFF.", isError = true)
+        val query = args.optString("text").trim()
+        if (query.isEmpty()) return McpToolResult.text("text parameter is required.", isError = true)
+
+        val autoScroll = args.optBoolean("auto_scroll", false)
+        val maxScrolls = args.optInt("max_scrolls", 3).coerceIn(1, 8)
+        val attempts = if (autoScroll) maxScrolls + 1 else 1
+
+        for (i in 0 until attempts) {
+            checkActiveGuard(service)?.let { return McpToolResult.text(it, isError = true) }
+            val snap = service.snapshot().also { lastSnapshot = it }
+            if (targetAppGuard.isBlocked(snap.packageName)) {
+                return McpToolResult.text("Blocked by TargetAppGuard (protected app: ${snap.packageName})", isError = true)
+            }
+            val match = findMatchingNode(snap.nodes, query)
+            if (match != null) {
+                val x = match.bounds.centerX().toFloat()
+                val y = match.bounds.centerY().toFloat()
+                FloatingBubbleService.instance?.showTapHighlight(x, y, match.label, isShowMode = false)
+                val before = System.currentTimeMillis()
+                val ok = GestureController.clickNodeOrGesture(service, match)
+                val waitMs = resolveWaitMs(args)
+                if (ok && waitMs > 0L) service.awaitUiSettle(before, maxWaitMs = waitMs)
+                val msg = if (ok) {
+                    "Found & tapped \"${match.label}\" [${match.id}] at (${x.toInt()}, ${y.toInt()})"
+                } else {
+                    "Found \"${match.label}\" but tap failed"
+                }
+                return withOptionalScreen(msg, !ok, args, service)
+            }
+            if (i < attempts - 1) {
+                val before = System.currentTimeMillis()
+                GestureController.scroll(service, "down")
+                service.awaitUiSettle(before, maxWaitMs = 240L)
+            }
+        }
+        return withOptionalScreen("Element matching \"$query\" not found.", true, args, service)
+    }
+
+    private suspend fun toolWaitForText(args: JSONObject): McpToolResult {
+        val service = requireService()
+            ?: return McpToolResult.text("AccessibilityService is OFF.", isError = true)
+        val query = args.optString("text").trim()
+        if (query.isEmpty()) return McpToolResult.text("text parameter is required.", isError = true)
+
+        val timeoutMs = args.optInt("timeout_ms", 4000).coerceIn(300, 15000).toLong()
+        val pollMs = args.optInt("poll_ms", 120).coerceIn(60, 1000).toLong()
+        val start = System.currentTimeMillis()
+
+        while (System.currentTimeMillis() - start <= timeoutMs) {
+            checkActiveGuard(service)?.let { return McpToolResult.text(it, isError = true) }
+            val snap = service.snapshot().also { lastSnapshot = it }
+            if (targetAppGuard.isBlocked(snap.packageName)) {
+                return McpToolResult.text("Blocked by TargetAppGuard (protected app: ${snap.packageName})", isError = true)
+            }
+            val hit = findMatchingNode(snap.nodes, query)
+            if (hit != null) {
+                val elapsed = System.currentTimeMillis() - start
+                val msg = "Found \"${hit.label}\" [${hit.id}] in ${elapsed}ms"
+                return withOptionalScreen(msg, false, args, service, summary = "found \"$query\" (${elapsed}ms)")
+            }
+            delay(pollMs)
+        }
+        return withOptionalScreen("Timed out after ${timeoutMs}ms waiting for \"$query\".", true, args, service)
+    }
+
+    private suspend fun toolBatchActions(args: JSONObject): McpToolResult {
+        val arr = args.optJSONArray("actions")
+            ?: return McpToolResult.text("actions array is required.", isError = true)
+        if (arr.length() == 0) return McpToolResult.text("actions array is empty.", isError = true)
+
+        val stopOnError = args.optBoolean("stop_on_error", true)
+        val count = arr.length().coerceAtMost(MAX_BATCH_STEPS)
+        val lines = mutableListOf<String>()
+        var anyError = false
+        val started = System.currentTimeMillis()
+
+        for (i in 0 until count) {
+            val step = arr.optJSONObject(i)
+            val toolName = step?.optString("tool")?.trim().orEmpty()
+            val stepArgs = step?.optJSONObject("arguments") ?: JSONObject()
+
+            if (toolName.isEmpty()) {
+                anyError = true
+                lines += "${i + 1}. ERROR: missing tool name"
+                if (stopOnError) break
+                continue
+            }
+            if (toolName == "phone_batch_actions") {
+                anyError = true
+                lines += "${i + 1}. ERROR: nested phone_batch_actions is disallowed"
+                if (stopOnError) break
+                continue
+            }
+            if (toolName == "wait") {
+                val ms = stepArgs.optInt("ms", 300).coerceIn(0, 5000).toLong()
+                delay(ms)
+                lines += "${i + 1}. wait(${ms}ms): OK"
+                continue
+            }
+
+            val res = execute(toolName, stepArgs)
+            val firstText = res.content.optJSONObject(0)?.optString("text").orEmpty().replace("\n", " ").take(120)
+            lines += "${i + 1}. $toolName: ${if (res.isError) "ERR" else "OK"} — $firstText"
+            if (res.isError) {
+                anyError = true
+                if (stopOnError) break
+            }
+        }
+
+        val elapsed = System.currentTimeMillis() - started
+        val msg = "Batch done (${lines.size}/$count steps in ${elapsed}ms):\n" + lines.joinToString("\n")
+        return withOptionalScreen(
+            msg,
+            anyError && stopOnError,
+            args,
+            AgentAccessibilityService.instance,
+            summary = "${lines.size}/$count steps (${elapsed}ms)"
+        )
     }
 
     private fun toolListApps(args: JSONObject): McpToolResult {
@@ -480,5 +662,10 @@ class McpToolExecutor(
                 it.loadLabel(pm).toString().lowercase().contains(q) ||
                     it.activityInfo.packageName.lowercase().contains(q)
             }?.activityInfo?.packageName
+    }
+
+    companion object {
+        private const val DEFAULT_WAIT_MS = 120
+        private const val MAX_BATCH_STEPS = 15
     }
 }

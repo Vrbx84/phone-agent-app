@@ -25,6 +25,9 @@ object McpToolRegistry {
         "phone_open_app" to "Launch app by display name or package ID",
         "phone_list_apps" to "List launchable installed apps",
         "phone_intent_action" to "Fast Intents (URL, alarm, timer, dial, share, settings)",
+        "phone_find_and_tap" to "Find text/desc (auto-scroll optional) & tap in 1 call",
+        "phone_wait_for_text" to "Wait until text appears on screen",
+        "phone_batch_actions" to "Run multiple actions sequentially in 1 fast call",
         "phone_run_task" to "Delegate a multi-step goal to PhoneAgent's AI loop"
     )
 
@@ -62,6 +65,8 @@ object McpToolRegistry {
                     put("x", numberProp("Screen X coordinate in pixels."))
                     put("y", numberProp("Screen Y coordinate in pixels."))
                     put("label", strProp("Optional short label shown on the floating cursor."))
+                    put("wait_ms", intProp("Max UI settle wait in ms, 0..3000 (default 120). Set 0 for instant."))
+                    put("include_screen", boolProp("Append updated UI tree in the same response (default false)."))
                 }
             )
         )
@@ -73,6 +78,8 @@ object McpToolRegistry {
                     put("node_id", intProp("Indexed element ID from phone_get_screen."))
                     put("x", numberProp("Screen X coordinate in pixels."))
                     put("y", numberProp("Screen Y coordinate in pixels."))
+                    put("wait_ms", intProp("Max UI settle wait in ms, 0..3000 (default 120)."))
+                    put("include_screen", boolProp("Append updated UI tree in the same response (default false)."))
                 }
             )
         )
@@ -84,6 +91,8 @@ object McpToolRegistry {
                     put("node_id", intProp("Indexed element ID from phone_get_screen."))
                     put("x", numberProp("Screen X coordinate in pixels."))
                     put("y", numberProp("Screen Y coordinate in pixels."))
+                    put("wait_ms", intProp("Max UI settle wait in ms, 0..3000 (default 120)."))
+                    put("include_screen", boolProp("Append updated UI tree in the same response (default false)."))
                 }
             )
         )
@@ -97,6 +106,8 @@ object McpToolRegistry {
                     put("x2", numberProp("End X coordinate in pixels."))
                     put("y2", numberProp("End Y coordinate in pixels."))
                     put("duration_ms", intProp("Swipe duration in ms, 90..1400 (default 290)."))
+                    put("wait_ms", intProp("Max UI settle wait in ms, 0..3000 (default 120)."))
+                    put("include_screen", boolProp("Append updated UI tree in the same response (default false)."))
                 },
                 required = listOf("x1", "y1", "x2", "y2")
             )
@@ -113,6 +124,8 @@ object McpToolRegistry {
                             "Scroll direction."
                         )
                     )
+                    put("wait_ms", intProp("Max UI settle wait in ms, 0..3000 (default 120)."))
+                    put("include_screen", boolProp("Append updated UI tree in the same response (default false)."))
                 },
                 required = listOf("direction")
             )
@@ -125,6 +138,8 @@ object McpToolRegistry {
                     put("text", strProp("Text to enter."))
                     put("node_id", intProp("Optional editable element ID from phone_get_screen."))
                     put("press_enter", boolProp("Trigger IME enter/search after setting text (default false)."))
+                    put("wait_ms", intProp("Max UI settle wait in ms, 0..3000 (default 120)."))
+                    put("include_screen", boolProp("Append updated UI tree in the same response (default false)."))
                 },
                 required = listOf("text")
             )
@@ -133,7 +148,10 @@ object McpToolRegistry {
             tool(
                 name = "phone_press_enter",
                 description = "Trigger IME enter / search / send action on the focused input field (Android 11+).",
-                props = JSONObject()
+                props = JSONObject().apply {
+                    put("wait_ms", intProp("Max UI settle wait in ms, 0..3000 (default 120)."))
+                    put("include_screen", boolProp("Append updated UI tree in the same response (default false)."))
+                }
             )
         )
         put(
@@ -148,6 +166,8 @@ object McpToolRegistry {
                             "Global Android action to execute."
                         )
                     )
+                    put("wait_ms", intProp("Max UI settle wait in ms, 0..3000 (default 120)."))
+                    put("include_screen", boolProp("Append updated UI tree in the same response (default false)."))
                 },
                 required = listOf("action")
             )
@@ -158,6 +178,8 @@ object McpToolRegistry {
                 description = "Launch an installed app by display name (e.g. 'YouTube', 'WhatsApp') or package ID (e.g. 'com.google.android.youtube'). Respects TargetAppGuard and the Phone/Dialer safety toggle.",
                 props = JSONObject().apply {
                     put("app", strProp("App display name or package name."))
+                    put("wait_ms", intProp("Optional wait after launch in ms, 0..3000 (default 0)."))
+                    put("include_screen", boolProp("Append updated UI tree after launch (default false)."))
                 },
                 required = listOf("app")
             )
@@ -201,6 +223,62 @@ object McpToolRegistry {
                     put("label", strProp("Optional label for set_alarm / set_timer."))
                 },
                 required = listOf("type")
+            )
+        )
+        put(
+            tool(
+                name = "phone_find_and_tap",
+                description = "Find a visible UI element matching text, contentDescription, or resourceId (case-insensitive exact first, then substring), optionally scrolling down to find it, and tap it in a single call.",
+                props = JSONObject().apply {
+                    put("text", strProp("Text, content description, or resource ID substring to find."))
+                    put("auto_scroll", boolProp("Scroll down automatically if not visible yet (default false)."))
+                    put("max_scrolls", intProp("Max down scrolls when auto_scroll=true, 1..8 (default 3)."))
+                    put("wait_ms", intProp("Max UI settle wait after tap in ms, 0..3000 (default 120)."))
+                    put("include_screen", boolProp("Append updated UI tree in the same response (default false)."))
+                },
+                required = listOf("text")
+            )
+        )
+        put(
+            tool(
+                name = "phone_wait_for_text",
+                description = "Wait until target text appears on the active screen (polls quickly without wasting LLM turns).",
+                props = JSONObject().apply {
+                    put("text", strProp("Text or content description substring to wait for."))
+                    put("timeout_ms", intProp("Max wait time in ms, 300..15000 (default 4000)."))
+                    put("poll_ms", intProp("Poll interval in ms, 60..1000 (default 120)."))
+                    put("include_screen", boolProp("Append full UI tree when found (default false)."))
+                },
+                required = listOf("text")
+            )
+        )
+        put(
+            tool(
+                name = "phone_batch_actions",
+                description = "Execute up to 15 MCP actions sequentially in a single round-trip (e.g. open_app -> wait -> type -> enter). Also supports tool='wait' with arguments={'ms': 400}. Nested batch calls are disallowed.",
+                props = JSONObject().apply {
+                    put(
+                        "actions",
+                        JSONObject()
+                            .put("type", "array")
+                            .put("description", "Ordered list of {tool, arguments} steps to run.")
+                            .put(
+                                "items",
+                                JSONObject()
+                                    .put("type", "object")
+                                    .put(
+                                        "properties",
+                                        JSONObject()
+                                            .put("tool", strProp("Tool name (e.g. phone_open_app, phone_find_and_tap, phone_type, phone_scroll, or wait)."))
+                                            .put("arguments", JSONObject().put("type", "object").put("description", "Tool arguments object."))
+                                    )
+                                    .put("required", JSONArray(listOf("tool")))
+                            )
+                    )
+                    put("stop_on_error", boolProp("Stop immediately if any step fails (default true)."))
+                    put("include_screen", boolProp("Append final UI tree once the batch finishes (default false)."))
+                },
+                required = listOf("actions")
             )
         )
         put(

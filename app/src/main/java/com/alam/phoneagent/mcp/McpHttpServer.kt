@@ -85,90 +85,122 @@ class McpHttpServer(
 
     private suspend fun handleClient(socket: Socket) {
         socket.use { s ->
-            s.soTimeout = 15_000
+            s.soTimeout = KEEP_ALIVE_TIMEOUT_MS
+            runCatching { s.tcpNoDelay = true }
             val input = BufferedInputStream(s.getInputStream())
             val output = s.getOutputStream()
 
-            val request = readHttpRequest(input) ?: return
-            val path = request.path.substringBefore("?")
+            var requestsHandled = 0
+            while (running && requestsHandled < MAX_KEEP_ALIVE_REQUESTS) {
+                val request = try {
+                    readHttpRequest(input)
+                } catch (_: Exception) {
+                    null
+                } ?: break
+                requestsHandled++
 
-            // Block browser-based cross-origin / DNS-rebinding calls
-            val origin = request.headers["origin"]
-            if (!origin.isNullOrBlank()) {
-                writeJson(
-                    output,
-                    403,
-                    "Forbidden",
-                    JSONObject().put("error", "Cross-origin requests are blocked.")
-                )
-                return
-            }
+                val connHeader = request.headers["connection"]?.lowercase().orEmpty()
+                val shouldKeepAlive = running &&
+                    requestsHandled < MAX_KEEP_ALIVE_REQUESTS &&
+                    request.httpVersion != "HTTP/1.0" &&
+                    !connHeader.contains("close")
 
-            // Lightweight health probe (no secrets, no screen data)
-            if (request.method == "GET" && path == "/health") {
-                val health = JSONObject()
-                    .put("ok", true)
-                    .put("service", "phoneagent-mcp")
-                    .put("version", BuildConfig.VERSION_NAME)
-                    .put("bind", McpConfigStore.LOOPBACK_HOST)
-                    .put("port", configStore.serverState.value.port)
-                    .put("auth_required", configStore.requireAuth.value)
-                writeJson(output, 200, "OK", health)
-                return
-            }
+                val path = request.path.substringBefore("?")
 
-            if (path != "/mcp") {
-                writeJson(
-                    output,
-                    404,
-                    "Not Found",
-                    JSONObject().put("error", "Use POST /mcp or GET /health")
-                )
-                return
-            }
-
-            // Constant-time Bearer token check when auth is enabled
-            if (configStore.requireAuth.value && !isAuthorized(request.headers["authorization"])) {
-                writeJson(
-                    output,
-                    401,
-                    "Unauthorized",
-                    JSONObject().put("error", "Missing or invalid Bearer token")
-                )
-                return
-            }
-
-            when (request.method) {
-                "DELETE" -> {
-                    writeEmpty(output, 204, "No Content")
-                }
-                "GET" -> {
-                    val info = JSONObject()
-                        .put("name", "phoneagent-mcp")
-                        .put("transport", "streamable-http")
-                        .put("endpoint", "/mcp")
-                        .put("tools_count", McpToolRegistry.toolSummaries.size)
-                    writeJson(output, 200, "OK", info)
-                }
-                "POST" -> {
-                    handleMcpPost(request.body, output)
-                }
-                else -> {
+                // Block browser-based cross-origin / DNS-rebinding calls
+                val origin = request.headers["origin"]
+                if (!origin.isNullOrBlank()) {
                     writeJson(
                         output,
-                        405,
-                        "Method Not Allowed",
-                        JSONObject().put("error", "Method not allowed: ${request.method}")
+                        403,
+                        "Forbidden",
+                        JSONObject().put("error", "Cross-origin requests are blocked."),
+                        keepAlive = false
                     )
+                    break
                 }
+
+                // Lightweight health probe (no secrets, no screen data)
+                if (request.method == "GET" && path == "/health") {
+                    val health = JSONObject()
+                        .put("ok", true)
+                        .put("service", "phoneagent-mcp")
+                        .put("version", BuildConfig.VERSION_NAME)
+                        .put("bind", McpConfigStore.LOOPBACK_HOST)
+                        .put("port", configStore.serverState.value.port)
+                        .put("auth_required", configStore.requireAuth.value)
+                        .put("keep_alive", true)
+                    writeJson(output, 200, "OK", health, keepAlive = shouldKeepAlive)
+                    if (!shouldKeepAlive) break
+                    continue
+                }
+
+                if (path != "/mcp") {
+                    writeJson(
+                        output,
+                        404,
+                        "Not Found",
+                        JSONObject().put("error", "Use POST /mcp or GET /health"),
+                        keepAlive = shouldKeepAlive
+                    )
+                    if (!shouldKeepAlive) break
+                    continue
+                }
+
+                // Constant-time Bearer token check when auth is enabled
+                if (configStore.requireAuth.value && !isAuthorized(request.headers["authorization"])) {
+                    writeJson(
+                        output,
+                        401,
+                        "Unauthorized",
+                        JSONObject().put("error", "Missing or invalid Bearer token"),
+                        keepAlive = false
+                    )
+                    break
+                }
+
+                when (request.method) {
+                    "DELETE" -> {
+                        writeEmpty(output, 204, "No Content", keepAlive = shouldKeepAlive)
+                    }
+                    "GET" -> {
+                        val info = JSONObject()
+                            .put("name", "phoneagent-mcp")
+                            .put("transport", "streamable-http")
+                            .put("endpoint", "/mcp")
+                            .put("keep_alive", true)
+                            .put("tools_count", McpToolRegistry.toolSummaries.size)
+                        writeJson(output, 200, "OK", info, keepAlive = shouldKeepAlive)
+                    }
+                    "POST" -> {
+                        handleMcpPost(request.body, output, keepAlive = shouldKeepAlive)
+                    }
+                    else -> {
+                        writeJson(
+                            output,
+                            405,
+                            "Method Not Allowed",
+                            JSONObject().put("error", "Method not allowed: ${request.method}"),
+                            keepAlive = shouldKeepAlive
+                        )
+                    }
+                }
+
+                if (!shouldKeepAlive) break
             }
         }
     }
 
-    private suspend fun handleMcpPost(body: String, output: OutputStream) {
+    private suspend fun handleMcpPost(body: String, output: OutputStream, keepAlive: Boolean) {
         val trimmed = body.trim()
         if (trimmed.isEmpty()) {
-            writeJson(output, 400, "Bad Request", jsonRpcError(JSONObject.NULL, -32700, "Empty body"))
+            writeJson(
+                output,
+                400,
+                "Bad Request",
+                jsonRpcError(JSONObject.NULL, -32700, "Empty body"),
+                keepAlive = keepAlive
+            )
             return
         }
 
@@ -177,7 +209,13 @@ class McpHttpServer(
         if (trimmed.startsWith("[")) {
             val batch = runCatching { JSONArray(trimmed) }.getOrNull()
                 ?: run {
-                    writeJson(output, 400, "Bad Request", jsonRpcError(JSONObject.NULL, -32700, "Invalid JSON array"))
+                    writeJson(
+                        output,
+                        400,
+                        "Bad Request",
+                        jsonRpcError(JSONObject.NULL, -32700, "Invalid JSON array"),
+                        keepAlive = keepAlive
+                    )
                     return
                 }
             val responses = JSONArray()
@@ -187,24 +225,30 @@ class McpHttpServer(
                 if (resp != null) responses.put(resp)
             }
             if (responses.length() == 0) {
-                writeEmpty(output, 202, "Accepted", extraHeaders)
+                writeEmpty(output, 202, "Accepted", extraHeaders, keepAlive = keepAlive)
             } else {
-                writeRawJson(output, 200, "OK", responses.toString(), extraHeaders)
+                writeRawJson(output, 200, "OK", responses.toString(), extraHeaders, keepAlive = keepAlive)
             }
             return
         }
 
         val msg = runCatching { JSONObject(trimmed) }.getOrNull()
             ?: run {
-                writeJson(output, 400, "Bad Request", jsonRpcError(JSONObject.NULL, -32700, "Parse error"))
+                writeJson(
+                    output,
+                    400,
+                    "Bad Request",
+                    jsonRpcError(JSONObject.NULL, -32700, "Parse error"),
+                    keepAlive = keepAlive
+                )
                 return
             }
 
         val response = processRpcMessage(msg)
         if (response == null) {
-            writeEmpty(output, 202, "Accepted", extraHeaders)
+            writeEmpty(output, 202, "Accepted", extraHeaders, keepAlive = keepAlive)
         } else {
-            writeRawJson(output, 200, "OK", response.toString(), extraHeaders)
+            writeRawJson(output, 200, "OK", response.toString(), extraHeaders, keepAlive = keepAlive)
         }
     }
 
@@ -271,6 +315,7 @@ class McpHttpServer(
     private data class HttpRequest(
         val method: String,
         val path: String,
+        val httpVersion: String,
         val headers: Map<String, String>,
         val body: String
     )
@@ -301,6 +346,7 @@ class McpHttpServer(
         if (reqParts.size < 2) return null
         val method = reqParts[0].uppercase()
         val path = reqParts[1]
+        val httpVersion = if (reqParts.size >= 3) reqParts[2].uppercase() else "HTTP/1.1"
 
         val headers = LinkedHashMap<String, String>()
         for (i in 1 until lines.size) {
@@ -329,7 +375,7 @@ class McpHttpServer(
             }
         }
 
-        return HttpRequest(method, path, headers, String(bodyBytes, Charsets.UTF_8))
+        return HttpRequest(method, path, httpVersion, headers, String(bodyBytes, Charsets.UTF_8))
     }
 
     private fun readChunkedBody(input: BufferedInputStream): ByteArray? {
@@ -372,15 +418,17 @@ class McpHttpServer(
         code: Int,
         reason: String,
         body: JSONObject,
-        extraHeaders: Map<String, String> = emptyMap()
-    ) = writeRawJson(output, code, reason, body.toString(), extraHeaders)
+        extraHeaders: Map<String, String> = emptyMap(),
+        keepAlive: Boolean = false
+    ) = writeRawJson(output, code, reason, body.toString(), extraHeaders, keepAlive = keepAlive)
 
     private fun writeRawJson(
         output: OutputStream,
         code: Int,
         reason: String,
         jsonText: String,
-        extraHeaders: Map<String, String> = emptyMap()
+        extraHeaders: Map<String, String> = emptyMap(),
+        keepAlive: Boolean = false
     ) {
         val bytes = jsonText.toByteArray(Charsets.UTF_8)
         val headers = buildString {
@@ -390,7 +438,12 @@ class McpHttpServer(
             append("Cache-Control: no-store\r\n")
             append("X-Content-Type-Options: nosniff\r\n")
             extraHeaders.forEach { (k, v) -> append("$k: $v\r\n") }
-            append("Connection: close\r\n\r\n")
+            if (keepAlive) {
+                append("Connection: keep-alive\r\n")
+                append("Keep-Alive: timeout=30, max=$MAX_KEEP_ALIVE_REQUESTS\r\n\r\n")
+            } else {
+                append("Connection: close\r\n\r\n")
+            }
         }
         output.write(headers.toByteArray(Charsets.US_ASCII))
         output.write(bytes)
@@ -401,14 +454,20 @@ class McpHttpServer(
         output: OutputStream,
         code: Int,
         reason: String,
-        extraHeaders: Map<String, String> = emptyMap()
+        extraHeaders: Map<String, String> = emptyMap(),
+        keepAlive: Boolean = false
     ) {
         val headers = buildString {
             append("HTTP/1.1 $code $reason\r\n")
             append("Content-Length: 0\r\n")
             append("Cache-Control: no-store\r\n")
             extraHeaders.forEach { (k, v) -> append("$k: $v\r\n") }
-            append("Connection: close\r\n\r\n")
+            if (keepAlive) {
+                append("Connection: keep-alive\r\n")
+                append("Keep-Alive: timeout=30, max=$MAX_KEEP_ALIVE_REQUESTS\r\n\r\n")
+            } else {
+                append("Connection: close\r\n\r\n")
+            }
         }
         output.write(headers.toByteArray(Charsets.US_ASCII))
         output.flush()
@@ -427,5 +486,7 @@ class McpHttpServer(
     companion object {
         private const val MAX_HEADER_BYTES = 32 * 1024
         private const val MAX_BODY_BYTES = 2 * 1024 * 1024
+        private const val KEEP_ALIVE_TIMEOUT_MS = 30_000
+        private const val MAX_KEEP_ALIVE_REQUESTS = 64
     }
 }
